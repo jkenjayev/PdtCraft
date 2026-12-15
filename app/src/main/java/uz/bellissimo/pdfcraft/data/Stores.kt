@@ -1,5 +1,7 @@
 package uz.bellissimo.pdfcraft.data
 
+import uz.bellissimo.pdfcraft.domain.AppTheme
+import uz.bellissimo.pdfcraft.domain.AppMode
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +39,9 @@ interface BookmarksStore {
     val bookmarks: StateFlow<Map<String, Set<Int>>>
     fun toggle(uri: String, page: Int)
     fun forget(uri: String)
+
+    /** The bookmarks of [from] join those of [to] (the same file reached another way). */
+    fun moved(from: String, to: String)
 }
 
 class PrefsBookmarksStore(private val prefs: SharedPreferences) : BookmarksStore {
@@ -48,6 +53,9 @@ class PrefsBookmarksStore(private val prefs: SharedPreferences) : BookmarksStore
 
     @Synchronized
     override fun forget(uri: String) = save(state.value - uri)
+
+    @Synchronized
+    override fun moved(from: String, to: String) = save(Bookmarks.moved(state.value, from, to))
 
     private fun save(next: Map<String, Set<Int>>) {
         prefs.edit().putString(KEY, BookmarksCodec.encode(next)).apply()
@@ -61,6 +69,12 @@ class PrefsBookmarksStore(private val prefs: SharedPreferences) : BookmarksStore
 
 /** Pure bookmark rules. */
 object Bookmarks {
+    fun moved(all: Map<String, Set<Int>>, from: String, to: String): Map<String, Set<Int>> {
+        if (from == to) return all
+        val pages = all[from].orEmpty() + all[to].orEmpty()
+        return (all - from).let { if (pages.isEmpty()) it - to else it + (to to pages) }
+    }
+
     fun toggled(all: Map<String, Set<Int>>, uri: String, page: Int): Map<String, Set<Int>> {
         if (page < 0) return all
         val pages = all[uri].orEmpty()
@@ -139,7 +153,7 @@ object SignatureCodec {
     private fun unit(value: Double): Float = if (value.isFinite()) value.toFloat().coerceIn(0f, 1f) else 0f
 }
 
-class PrefsSettingsStore(private val prefs: SharedPreferences) : SettingsStore {
+class PrefsSettingsStore(private val prefs: SharedPreferences, private val now: () -> Long = System::currentTimeMillis) : SettingsStore {
     private val state = MutableStateFlow(read())
     override val settings: StateFlow<Settings> = state.asStateFlow()
 
@@ -150,8 +164,9 @@ class PrefsSettingsStore(private val prefs: SharedPreferences) : SettingsStore {
                 textScale = Settings.clampTextScale(it.textScale),
                 dimPercent = Settings.clampShade(it.dimPercent),
                 warmPercent = Settings.clampShade(it.warmPercent),
+                profileName = Settings.cleanName(it.profileName),
             )
-        }
+        }.let { stampShared(state.value, it) }
         prefs.edit()
             .putString(KEY_LANGUAGE, next.language.tag)
             .putBoolean(KEY_KEEP_AWAKE, next.keepScreenOn)
@@ -163,14 +178,29 @@ class PrefsSettingsStore(private val prefs: SharedPreferences) : SettingsStore {
             .putInt(KEY_DIM, next.dimPercent)
             .putInt(KEY_WARM, next.warmPercent)
             .putString(KEY_VIEW, next.libraryView.name)
+            .putBoolean(KEY_SWIPE_HINT, next.swipeHintSeen)
+            .putString(KEY_MODE, next.appMode.name)
+            .putString(KEY_THEME, next.appTheme.name)
+            .putString(KEY_NAME, next.profileName)
+            .putLong(KEY_SHARED_AT, next.sharedChangedAt)
             .apply()
         state.value = next
+    }
+
+    /**
+     * Mode, theme, language and profile name are shared through Notion; a change to one of them
+     * records when, unless the change itself carries a time (a value taken from Notion).
+     */
+    private fun stampShared(before: Settings, after: Settings): Settings {
+        val changed = before.appMode != after.appMode || before.appTheme != after.appTheme || before.language != after.language || before.profileName != after.profileName
+        return if (changed && after.sharedChangedAt == before.sharedChangedAt) after.copy(sharedChangedAt = now()) else after
     }
 
     private fun read() = Settings(
         language = AppLanguage.fromTag(prefs.getString(KEY_LANGUAGE, null)),
         keepScreenOn = prefs.getBoolean(KEY_KEEP_AWAKE, false),
-        darkPages = DarkPages.entries.firstOrNull { it.name == prefs.getString(KEY_DARK, null) } ?: DarkPages.FOLLOW_PHONE,
+        // "Follow phone" is no longer offered: the app stays light whatever the phone's theme.
+        darkPages = DarkPages.entries.firstOrNull { it.name == prefs.getString(KEY_DARK, null) }?.takeUnless { it == DarkPages.FOLLOW_PHONE } ?: DarkPages.NEVER,
         textScale = Settings.clampTextScale(prefs.getFloat(KEY_TEXT_SCALE, 1f)),
         readingColors = ReadingColors.entries.firstOrNull { it.name == prefs.getString(KEY_READING, null) } ?: ReadingColors.ORIGINAL,
         customText = prefs.getInt(KEY_CUSTOM_TEXT, Settings().customText),
@@ -178,6 +208,11 @@ class PrefsSettingsStore(private val prefs: SharedPreferences) : SettingsStore {
         dimPercent = Settings.clampShade(prefs.getInt(KEY_DIM, 0)),
         warmPercent = Settings.clampShade(prefs.getInt(KEY_WARM, 0)),
         libraryView = LibraryView.entries.firstOrNull { it.name == prefs.getString(KEY_VIEW, null) } ?: LibraryView.LIST,
+        swipeHintSeen = prefs.getBoolean(KEY_SWIPE_HINT, false),
+        appMode = AppMode.entries.firstOrNull { it.name == prefs.getString(KEY_MODE, null) } ?: AppMode.LIGHT,
+        appTheme = AppTheme.of(prefs.getString(KEY_THEME, null)),
+        profileName = Settings.cleanName(prefs.getString(KEY_NAME, null).orEmpty()),
+        sharedChangedAt = prefs.getLong(KEY_SHARED_AT, 0),
     )
 
     private companion object {
@@ -191,6 +226,11 @@ class PrefsSettingsStore(private val prefs: SharedPreferences) : SettingsStore {
         const val KEY_DIM = "dim"
         const val KEY_WARM = "warm"
         const val KEY_VIEW = "library_view"
+        const val KEY_SWIPE_HINT = "swipe_hint_seen"
+        const val KEY_MODE = "app_mode"
+        const val KEY_THEME = "app_theme"
+        const val KEY_NAME = "profile_name"
+        const val KEY_SHARED_AT = "shared_changed_at"
     }
 }
 

@@ -15,6 +15,17 @@ class OpenFilesTest {
         assertEquals("a", files.current)
     }
 
+    @Test fun `a file added behind joins the tabs without taking the front`() {
+        files.addBehind("a")
+        assertEquals("a", files.current)
+        files.addBehind("b"); files.addBehind("c")
+        assertEquals(listOf("a", "c", "b"), files.all)
+        (1..10).forEach { files.addBehind("f$it") }
+        assertEquals(OpenFiles.MAX, files.size)
+        assertEquals("a", files.current)
+        assertEquals("f10", files.all[1])
+    }
+
     @Test fun `removing gives the file back, or nothing when it is not open`() {
         files.show("a"); files.show("b")
         assertEquals("a", files.remove("a"))

@@ -1,5 +1,9 @@
 package uz.bellissimo.pdfcraft.ui.home
 
+import uz.bellissimo.pdfcraft.ui.components.solid
+import uz.bellissimo.pdfcraft.ui.components.ink
+import uz.bellissimo.pdfcraft.ui.components.band
+import androidx.compose.material.icons.filled.Sell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -47,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,6 +72,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import uz.bellissimo.pdfcraft.R
@@ -101,33 +108,6 @@ private fun Dot(rgb: Int) = Box(Modifier.size(26.dp).clip(CircleShape).backgroun
 
 @Composable
 private fun Tick() = Icon(Icons.Default.Check, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
-
-/** What holding a file offers. */
-@Composable
-fun FileMenuSheet(file: RecentFile, inFolder: Boolean, onStar: () -> Unit, onMove: () -> Unit, onTakeOut: () -> Unit, onTags: () -> Unit, onRemove: () -> Unit, onDismiss: () -> Unit) {
-    ToolSheet(onDismiss, file.name) {
-        SheetRow(stringResource(if (file.starred) R.string.unfavorite else R.string.favorite), onStar, { RowIcon(if (file.starred) Icons.Default.Star else Icons.Default.StarBorder) })
-        SheetRow(stringResource(R.string.file_move), onMove, { RowIcon(Icons.Outlined.Folder) })
-        if (inFolder) SheetRow(stringResource(R.string.file_take_out), onTakeOut, { RowIcon(Icons.Outlined.FolderOff) })
-        SheetRow(stringResource(R.string.tags_title), onTags, { RowIcon(Icons.Default.BookmarkBorder) })
-        SheetRow(stringResource(R.string.remove_recent), onRemove, { RowIcon(Icons.Default.Close) })
-    }
-}
-
-/** "Move to folder": the main list, every folder, and a way to make a new one. */
-@Composable
-fun MoveSheet(file: RecentFile, library: Library, onMove: (String?) -> Unit, onNewFolder: () -> Unit, onDismiss: () -> Unit) {
-    val current = library.folder(file.uri)?.id
-    ToolSheet(onDismiss, stringResource(R.string.file_move), file.name) {
-        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-            SheetRow(stringResource(R.string.move_main), { onMove(null) }, {}, { if (current == null) Tick() })
-            library.folders.forEach { folder ->
-                SheetRow(folder.name, { onMove(folder.id) }, { Dot(folder.color) }, { if (current == folder.id) Tick() })
-            }
-        }
-        SheetRow(stringResource(R.string.folder_new), onNewFolder, { RowIcon(Icons.Default.CreateNewFolder) })
-    }
-}
 
 /** A square button that a swipe or the three dots reveal. */
 @Composable
@@ -166,11 +146,14 @@ private fun TagRow(tag: Tag, chosen: Boolean, onToggle: () -> Unit, onEdit: () -
 
 private const val REVEAL_PULL = 60f
 
-/** "Tags" for one file: tap a tag to put it on or take it off; swipe it left to edit or delete it. */
+/**
+ * "Tags" for one file: tap a tag to put it on or take it off; swipe it left to edit or delete it.
+ * New tags are made with the home screen's "New tag" button, not here.
+ */
 @Composable
-fun TagsSheet(file: RecentFile, library: Library, onToggle: (Tag) -> Unit, onEdit: (Tag) -> Unit, onDelete: (Tag) -> Unit, onNew: () -> Unit, onDismiss: () -> Unit) {
+fun TagsSheet(file: RecentFile, library: Library, onToggle: (Tag) -> Unit, onEdit: (Tag) -> Unit, onDelete: (Tag) -> Unit, onDismiss: () -> Unit) {
     val chosen = library.tagsOf[file.uri].orEmpty()
-    ToolSheet(onDismiss, stringResource(R.string.tags_title), file.name) {
+    ToolSheet(onDismiss, stringResource(R.string.tags_title), file.name, icon = Icons.Default.Sell) {
         if (library.tags.isEmpty()) {
             Text(stringResource(R.string.tags_empty), Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
@@ -179,7 +162,6 @@ fun TagsSheet(file: RecentFile, library: Library, onToggle: (Tag) -> Unit, onEdi
             }
             Text(stringResource(R.string.tag_swipe_hint), Modifier.padding(start = 4.dp, top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
-        SheetRow(stringResource(R.string.tag_new), onNew, { RowIcon(Icons.Default.Add) })
     }
 }
 
@@ -218,33 +200,37 @@ fun LabelEditorSheet(title: String, hint: String, confirm: String, onConfirm: (S
 
 @Composable
 fun DeleteFolderDialog(folder: Folder, onDelete: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.folder_delete_q)) },
-        text = { Text(stringResource(R.string.folder_delete_body, folder.name)) },
-        confirmButton = { TextButton(onClick = onDelete) { Text(stringResource(R.string.delete)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
+    uz.bellissimo.pdfcraft.ui.components.TintedDialog(
+        stringResource(R.string.folder_delete_q), onDismiss,
+        confirm = stringResource(R.string.delete), onConfirm = onDelete,
+        dismiss = stringResource(R.string.cancel), tone = uz.bellissimo.pdfcraft.ui.components.Tone.DANGER, icon = Icons.Default.Delete,
+    ) { Text(stringResource(R.string.folder_delete_body, folder.name), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
 }
 
 private const val OUT_OF_FOLDER = "out"
 
+/** The [FolderSheet] reveal key of the folder's own name row (file rows use their uri). */
+private const val HEADER = "folder-header"
+
 /**
- * An open folder. Tap a file to read it, hold it for its menu, or hold and drag it to the strip
- * at the top to take it out of the folder.
+ * An open folder. Tap a file to read it, swipe it for its actions, or hold and drag it to the
+ * strip at the top to take it out of the folder. Swipe the folder's name for Edit and Delete.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FolderSheet(
     folder: Folder, files: List<RecentFile>, library: Library,
-    onOpen: (RecentFile) -> Unit, onHeld: (RecentFile) -> Unit, onTakeOut: (RecentFile) -> Unit,
+    onOpen: (RecentFile) -> Unit, onTakeOut: (RecentFile) -> Unit,
     onEdit: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit,
+    /** The buttons a swipe left shows behind a file. */
+    fileActions: (RecentFile) -> List<SwipeAction> = { emptyList() },
 ) {
     val drag = remember { DragController<RecentFile>() }
-    var actions by remember { mutableStateOf(false) }
+    var revealed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(drag.item) { if (drag.item != null) revealed = null }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val color = labelColor(folder.color)
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+    ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), containerColor = MaterialTheme.colorScheme.surface) {
         Box(Modifier.fillMaxWidth().navigationBarsPadding().onGloballyPositioned { origin = it.positionInWindow() }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Box(Modifier.fillMaxWidth().height(64.dp)) {
@@ -257,21 +243,24 @@ fun FolderSheet(
                             contentAlignment = Alignment.Center,
                         ) { Text(stringResource(R.string.drop_take_out), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
                     } else {
-                        Row(Modifier.matchParentSize(), verticalAlignment = Alignment.CenterVertically) {
-                            if (!actions) {
+                        // Swipe the folder's name sideways for Edit and Delete, as on the home screen.
+                        val folderActions = listOf(
+                            SwipeAction(Icons.Default.Edit, stringResource(R.string.edit), SwipeEdit, onEdit),
+                            SwipeAction(Icons.Default.Delete, stringResource(R.string.delete), SwipeDelete, onDelete),
+                        )
+                        SwipeReveal(
+                            folderActions, revealed == HEADER, { open -> revealed = if (open) HEADER else if (revealed == HEADER) null else revealed },
+                            Modifier.matchParentSize().clip(RoundedCornerShape(18.dp)), buttonSize = 64.dp, background = uz.bellissimo.pdfcraft.ui.components.Tone.PRIMARY.band,
+                        ) {
+                            // The folder's name on the tinted header band of the app's sheets.
+                            Row(Modifier.fillMaxSize().clickable(enabled = revealed == HEADER) { revealed = null }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(color), contentAlignment = Alignment.Center) {
                                     Icon(Icons.Outlined.Folder, null, Modifier.size(22.dp), tint = Color.White)
                                 }
                                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                                    Text(folder.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    Text(stringResource(R.string.folder_count, files.size), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(folder.name, color = uz.bellissimo.pdfcraft.ui.components.Tone.PRIMARY.ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(stringResource(R.string.folder_count, files.size), color = uz.bellissimo.pdfcraft.ui.components.Tone.PRIMARY.ink.copy(alpha = 0.75f))
                                 }
-                            } else Spacer(Modifier.weight(1f))
-                            IconButton(onClick = { actions = !actions }) { Icon(Icons.Default.MoreVert, stringResource(R.string.file_more)) }
-                            if (actions) {
-                                Spacer(Modifier.width(8.dp))
-                                RevealedButton(Icons.Default.Edit, stringResource(R.string.edit), EditBlue, last = false, onClick = onEdit)
-                                RevealedButton(Icons.Default.Delete, stringResource(R.string.delete), DeleteRed, last = true, onClick = onDelete)
                             }
                         }
                     }
@@ -284,12 +273,18 @@ fun FolderSheet(
                     files.chunked(TILE_COLUMNS).forEach { row ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             row.forEach { file ->
-                                FileTile(
-                                    file, library.tags(file.uri),
-                                    Modifier.weight(1f).alpha(if (drag.item?.uri == file.uri) 0.35f else 1f).clip(RoundedCornerShape(14.dp))
-                                        .clickable { onOpen(file) }
-                                        .dragSource(drag, file, onHeld = { onHeld(file) }, onDrop = { dropped, _ -> onTakeOut(dropped) }),
-                                )
+                                SwipeReveal(
+                                    fileActions(file), revealed == file.uri,
+                                    { open -> revealed = if (open) file.uri else if (revealed == file.uri) null else revealed },
+                                    Modifier.weight(1f), vertical = true, coverAspect = TILE_PAGE_ASPECT, background = MaterialTheme.colorScheme.surface,
+                                ) {
+                                    FileTile(
+                                        file, library.tags(file.uri),
+                                        Modifier.alpha(if (drag.item?.uri == file.uri) 0.35f else 1f).clip(RoundedCornerShape(14.dp))
+                                            .clickable { if (revealed != null) revealed = null else onOpen(file) }
+                                            .dragSource(drag, file, onHeld = {}, onDrop = { dropped, _ -> onTakeOut(dropped) }),
+                                    )
+                                }
                             }
                             repeat(TILE_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
                         }
@@ -297,7 +292,7 @@ fun FolderSheet(
                 }
             }
             drag.item?.let { carried ->
-                Dragged(carried.kind, Modifier.offset { IntOffset((drag.position.x - origin.x - 32.dp.toPx()).roundToInt(), (drag.position.y - origin.y - 60.dp.toPx()).roundToInt()) }.alpha(0.9f))
+                Dragged(carried, Modifier.offset { IntOffset((drag.position.x - origin.x - 36.dp.toPx()).roundToInt(), (drag.position.y - origin.y - 60.dp.toPx()).roundToInt()) }.alpha(0.9f))
             }
         }
     }

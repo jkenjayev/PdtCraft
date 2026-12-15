@@ -1,7 +1,7 @@
 package uz.bellissimo.pdfcraft.ui.reader
 
+import androidx.compose.material.icons.filled.Tab
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,8 +79,11 @@ fun ReaderScreen(
     tabs: List<OpenTab>,
     onSwitch: (String) -> Unit,
     onCloseFile: (String) -> Unit,
+    /** Changes were saved into the file [document] came from. */
+    onSavedInPlace: (String) -> Unit = {},
 ) {
-    val colors = settings.pageColors(isSystemInDarkTheme())
+    // Pages are white with black text unless the reader picks other colours; the phone's theme is not followed.
+    val colors = settings.pageColors(phoneIsDark = false)
     val dark = colors.isDark
     var showInfo by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -120,6 +123,7 @@ fun ReaderScreen(
             onMerge = onMerge,
             tabsChip = tabsChip,
             closeRequests = closeRequests,
+            onSavedInPlace = { onSavedInPlace(document.uri) },
         )
         is DocumentContent.Reflow -> ReflowReader(
             document.name, content.document, startPosition, dark, settings.textScale, onBack, onPosition,
@@ -141,14 +145,14 @@ fun ReaderScreen(
             onDismiss = { showTabs = false },
         )
     }
-    if (showSettings) SettingsSheet(settings, onSettings, onLanguage = null, onAbout = {}, onDismiss = { showSettings = false })
+    if (showSettings) SettingsSheet(settings, onSettings, onAbout = null, onDismiss = { showSettings = false }, showLanguage = false)
 }
 
 /** The rounded bar every reader has: back, file name, progress chip, extra buttons, More menu. */
 @Composable
 fun ReaderTopBar(title: String, progress: String, onBack: () -> Unit, actions: List<ToolAction>, extra: @Composable () -> Unit = {}) {
     var menu by remember { mutableStateOf(false) }
-    Surface(shadowElevation = 4.dp, shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)) {
+    Surface(shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
             Text(title, Modifier.weight(1f).padding(start = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Normal))
@@ -207,7 +211,7 @@ private fun InfoSheet(document: LoadedDocument, onDismiss: () -> Unit) {
             }
         }
     }
-    ToolSheet(onDismiss, stringResource(R.string.info_title)) {
+    ToolSheet(onDismiss, stringResource(R.string.info_title), icon = Icons.Default.Info) {
         rows.forEach { (label, value) -> InfoRow(label, value) }
     }
 }
@@ -234,7 +238,7 @@ internal fun OpenFilesChip(count: Int, onClick: () -> Unit) {
 private fun OpenFilesSheet(
     tabs: List<OpenTab>, current: String, onSwitch: (String) -> Unit, onClose: (String) -> Unit, onOpenAnother: () -> Unit, onDismiss: () -> Unit,
 ) {
-    ToolSheet(onDismiss, stringResource(R.string.open_files)) {
+    ToolSheet(onDismiss, stringResource(R.string.open_files), icon = Icons.Default.Tab) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             tabs.forEach { tab ->
                 val viewing = tab.uri == current

@@ -23,6 +23,8 @@ class AndroidLocaleController : LocaleController {
     override fun apply(language: AppLanguage, activity: Activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val locales = language.tag?.let { LocaleList.forLanguageTags(it) } ?: LocaleList.getEmptyLocaleList()
+            // MainActivity handles locale changes itself (manifest configChanges), so the screen
+            // switches language in place instead of restarting with open sheets flashing.
             activity.getSystemService(LocaleManager::class.java).applicationLocales = locales
         } else {
             activity.recreate()

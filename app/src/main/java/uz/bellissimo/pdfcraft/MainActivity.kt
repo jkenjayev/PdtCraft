@@ -1,5 +1,11 @@
 package uz.bellissimo.pdfcraft
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
+import android.graphics.Color
+import androidx.activity.SystemBarStyle
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -27,10 +33,24 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) openFrom(intent)
         setContent {
-            PdfCraftTheme {
-                AppRoot(viewModel = viewModel, signatures = container.signatures, creator = container.creator, onLanguage = { language ->
+            val settings by container.settings.settings.collectAsStateWithLifecycle()
+            val dark = settings.appMode.isDark(androidx.compose.foundation.isSystemInDarkTheme())
+            // Status and navigation bar icons follow the app's mode, not the phone's.
+            LaunchedEffect(dark) {
+                val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            }
+            // A language picked here or taken from Notion is applied once it lands in the settings.
+            var shownLanguage by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(settings.language) }
+            LaunchedEffect(settings.language) {
+                if (settings.language != shownLanguage) {
+                    shownLanguage = settings.language
+                    container.locale.apply(settings.language, this@MainActivity)
+                }
+            }
+            PdfCraftTheme(settings.appTheme, dark) {
+                AppRoot(viewModel = viewModel, signatures = container.signatures, creator = container.creator, notion = container.notion, onLanguage = { language ->
                     viewModel.updateSettings { it.copy(language = language) }
-                    container.locale.apply(language, this)
                 })
             }
         }
@@ -39,6 +59,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         container.usage.appShown()
+        // Writes the last days to the Notion tracking table when it has been a while; quiet when offline.
+        container.notion.syncIfDue()
     }
 
     override fun onStop() {

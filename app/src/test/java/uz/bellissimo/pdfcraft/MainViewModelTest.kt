@@ -172,7 +172,7 @@ class MainViewModelTest {
     }
 
     @Test fun `folders and tags are made, used and cleaned up`() {
-        vm.createFolder("Work", 0xE53935, moveUri = "pdf")
+        vm.createFolder("Work", 0xE53935, moveUris = listOf("pdf"))
         val folder = vm.library.value.folders.single()
         assertEquals("Work", folder.name)
         assertEquals(folder.id, vm.library.value.folderOf["pdf"])
@@ -205,7 +205,7 @@ class MainViewModelTest {
     }
 
     @Test fun `an empty name makes nothing`() {
-        vm.createFolder("   ", 0xE53935, moveUri = "pdf")
+        vm.createFolder("   ", 0xE53935, moveUris = listOf("pdf"))
         vm.createTag("", 0x43A047, forUri = "pdf")
         assertEquals(uz.bellissimo.pdfcraft.domain.Library(), vm.library.value)
     }

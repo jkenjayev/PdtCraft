@@ -28,6 +28,24 @@ object ReadingProgress {
     }
 }
 
+/**
+ * Recognises one file reached through two uris. Android's Downloads provider names a file
+ * `raw:/storage/…` when it is picked alone and `msf:NN` when it is picked with others; nothing in
+ * the uris links the two. A list entry is taken to be the same file when it comes from the same
+ * provider and has the same name and type; the caller then compares sizes before merging.
+ */
+object FileIdentity {
+    /** The provider part of a content uri ("com.android.providers.downloads.documents"), or null. */
+    fun authority(uri: String): String? =
+        uri.takeIf { it.startsWith("content://") }?.removePrefix("content://")?.substringBefore('/')?.takeIf { it.isNotEmpty() }
+
+    /** Entries of [list] that may be the file just opened as [uri]. */
+    fun candidates(list: List<RecentFile>, uri: String, name: String, kind: FileKind): List<RecentFile> {
+        val provider = authority(uri) ?: return emptyList()
+        return list.filter { it.uri != uri && it.name == name && it.kind == kind && authority(it.uri) == provider }
+    }
+}
+
 /** Pure operations on the recent list. Newest first; one entry per document. */
 object RecentFiles {
     const val MAX_ENTRIES = 200
@@ -40,6 +58,10 @@ object RecentFiles {
         )
         return (listOf(merged) + list.filterNot { it.uri == file.uri }).take(MAX_ENTRIES)
     }
+
+    /** The entry of [from] now answers to [to] (the same file reached another way); a [to] already listed wins. */
+    fun movedTo(list: List<RecentFile>, from: String, to: String): List<RecentFile> =
+        if (from == to) list else if (list.any { it.uri == to }) list.filterNot { it.uri == from } else list.map { if (it.uri == from) it.copy(uri = to) else it }
 
     fun removed(list: List<RecentFile>, uri: String): List<RecentFile> = list.filterNot { it.uri == uri }
 

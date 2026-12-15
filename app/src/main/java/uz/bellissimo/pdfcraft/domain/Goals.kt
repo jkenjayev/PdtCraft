@@ -30,6 +30,10 @@ data class Goal(
     val period: GoalPeriod,
     val fileUri: String? = null,
     val fileName: String? = null,
+    /** A name for the goal; set for goals taken from a Notion table. */
+    val title: String? = null,
+    /** The Notion row (page id) the goal came from, so a later sync can update it. */
+    val notionId: String? = null,
 )
 
 /** The choices of the "New goal" form and the rules that keep them valid. */
@@ -41,6 +45,8 @@ data class GoalDraft(
     val period: GoalPeriod = GoalPeriod.DAILY,
     val fileUri: String? = null,
     val fileName: String? = null,
+    val title: String? = null,
+    val notionId: String? = null,
 ) {
     val measure: GoalMeasure
         get() = when (kind) {
@@ -62,7 +68,7 @@ data class GoalDraft(
 
     fun toGoal(id: String): Goal? =
         if (!canSave) null
-        else Goal(id, kind, measure, target, period, fileUri.takeIf { kind == GoalKind.FILE }, fileName.takeIf { kind == GoalKind.FILE })
+        else Goal(id, kind, measure, target, period, fileUri.takeIf { kind == GoalKind.FILE }, fileName.takeIf { kind == GoalKind.FILE }, title, notionId)
 
     companion object {
         const val DEFAULT_MINUTES = 30

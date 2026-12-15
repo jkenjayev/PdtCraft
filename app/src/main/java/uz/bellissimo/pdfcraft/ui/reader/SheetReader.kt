@@ -1,6 +1,10 @@
 package uz.bellissimo.pdfcraft.ui.reader
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -86,9 +90,14 @@ fun SheetReader(
     var cell by remember { mutableStateOf<CellRef?>(null) }
     cell?.let { shown -> CellSheet(shown, onDismiss = { cell = null }) }
 
+    // Scrolling down the rows folds the title bar away; scrolling back up brings it back.
+    var barHidden by remember { mutableStateOf(false) }
+    val hideOnScroll = rememberHideOnScroll(enabled = true) { barHidden = it }
     ReaderBackground(dark) {
-        Column(Modifier.fillMaxSize()) {
-            ReaderTopBar(name, stringResource(R.string.percent_read, ReadingProgress.percent(firstRow, sheet.rows.size)), onBack, commonActions) { tabsChip(); TextSizeButton { sizing = true } }
+        Column(Modifier.fillMaxSize().nestedScroll(hideOnScroll)) {
+            CollapsingTopBar(!barHidden) {
+                ReaderTopBar(name, stringResource(R.string.percent_read, ReadingProgress.percent(firstRow, sheet.rows.size)), onBack, commonActions) { tabsChip(); TextSizeButton { sizing = true } }
+            }
             if (workbook.sheets.size > 1) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     workbook.sheets.forEachIndexed { index, s -> SheetChip(s.name, index == selected, ink) { selected = index } }
@@ -131,7 +140,8 @@ private fun SheetGrid(sheet: Sheet, scale: Float, ink: Color, onCell: (CellRef) 
     val rowHeight = (36 * scale).dp
     val size = (16 * scale).sp
     val small = (13 * scale).sp
-    val images = remember(sheet) { sheet.images.mapNotNull(::decodeImage) }
+    // Picture bytes only; each is decoded off the main thread when it scrolls into view.
+    val images = sheet.images
     // A column is as wide as its longest sampled text, within sensible limits.
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -184,11 +194,13 @@ private fun SheetGrid(sheet: Sheet, scale: Float, ink: Color, onCell: (CellRef) 
                 if (sheet.truncated) {
                     item { Text(stringResource(R.string.sheet_truncated, XlsxParser.MAX_ROWS), Modifier.padding(12.dp), color = ink.copy(alpha = 0.7f)) }
                 }
-                itemsIndexed(images) { _, bitmap ->
-                    Image(bitmap, null, Modifier.padding(start = 8.dp, top = 6.dp).width(pictureWidth).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth)
+                itemsIndexed(images) { _, bytes ->
+                    LazyPicture(bytes, Modifier.padding(start = 8.dp, top = 6.dp).width(pictureWidth), ink.copy(alpha = 0.06f)) {}
                 }
             }
         }
+        // Outside the sideways scroll, so it stays on the screen's edge.
+        ReaderScrollbar(listState, PaddingValues(top = rowHeight))
     }
 }
 
@@ -196,7 +208,7 @@ private fun SheetGrid(sheet: Sheet, scale: Float, ink: Color, onCell: (CellRef) 
 @Composable
 private fun CellSheet(cell: CellRef, onDismiss: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    ToolSheet(onDismiss, stringResource(R.string.cell_title, cell.label)) {
+    ToolSheet(onDismiss, stringResource(R.string.cell_title, cell.label), icon = Icons.Default.GridOn) {
         androidx.compose.foundation.text.selection.SelectionContainer {
             Text(
                 cell.text,
