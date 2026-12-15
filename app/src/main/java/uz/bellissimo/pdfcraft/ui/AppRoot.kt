@@ -31,16 +31,21 @@ private val pickerTypes: Array<String> =
     (FileKind.entries.flatMap { it.mimeTypes } + "application/octet-stream").distinct().toTypedArray()
 
 @Composable
-fun AppRoot(viewModel: MainViewModel, signatures: uz.bellissimo.pdfcraft.data.SignatureStore, creator: PdfCreator, onLanguage: (AppLanguage) -> Unit) {
+fun AppRoot(
+    viewModel: MainViewModel, signatures: uz.bellissimo.pdfcraft.data.SignatureStore, creator: PdfCreator, onLanguage: (AppLanguage) -> Unit,
+    notion: uz.bellissimo.pdfcraft.data.notion.NotionSync? = null,
+) {
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
     val recents by viewModel.recents.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val library by viewModel.library.collectAsStateWithLifecycle()
     val readingLog by viewModel.readingLog.collectAsStateWithLifecycle()
+    val thumbnailVersions by viewModel.thumbnailVersions.collectAsStateWithLifecycle()
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.open(uri.toString())
+    // Several files can be picked at once; each opens as a tab.
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        viewModel.openAll(uris.map { it.toString() })
     }
     val pickFile = { picker.launch(pickerTypes) }
     // The files Create PDF starts with while its screen is open; null when it is closed.
@@ -52,6 +57,17 @@ fun AppRoot(viewModel: MainViewModel, signatures: uz.bellissimo.pdfcraft.data.Si
         creating = shared
         viewModel.takeIncoming()
         if (shared.size > 1) android.widget.Toast.makeText(context, context.getString(uz.bellissimo.pdfcraft.R.string.shared_n, shared.size), android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    // After several files were picked: what was left out over the limit, and how many failed.
+    androidx.compose.runtime.LaunchedEffect(ui.openNotice) {
+        val notice = ui.openNotice ?: return@LaunchedEffect
+        val lines = buildList {
+            if (notice.skipped > 0) add(context.getString(uz.bellissimo.pdfcraft.R.string.open_limit, notice.opened, notice.picked, notice.limit))
+            if (notice.failed > 0) add(context.getString(uz.bellissimo.pdfcraft.R.string.open_failed_n, notice.failed))
+        }
+        if (lines.isNotEmpty()) android.widget.Toast.makeText(context, lines.joinToString("\n"), android.widget.Toast.LENGTH_LONG).show()
+        viewModel.dismissOpenNotice()
     }
 
     creating?.let { initial ->
@@ -92,6 +108,7 @@ fun AppRoot(viewModel: MainViewModel, signatures: uz.bellissimo.pdfcraft.data.Si
                 tabs = reader.tabs,
                 onSwitch = viewModel::switchTo,
                 onCloseFile = viewModel::closeFile,
+                onSavedInPlace = viewModel::refreshThumbnail,
             )
             }
         }
@@ -99,23 +116,29 @@ fun AppRoot(viewModel: MainViewModel, signatures: uz.bellissimo.pdfcraft.data.Si
             BackHandler(onBack = viewModel::closeReader)
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
-        ReaderState.Closed -> HomeScreen(
-            recents = recents,
-            library = library,
-            starredOnly = ui.starredOnly,
-            tagFilter = ui.tagFilter,
-            settings = settings,
-            actions = viewModel,
-            onOpenFile = pickFile,
-            onCreatePdf = { creating = emptyList() },
-            onOpenRecent = { viewModel.open(it.uri) },
-            onSettings = viewModel::updateSettings,
-            onLanguage = onLanguage,
-            readingLog = readingLog,
-            goals = GoalActions(viewModel::refreshUsage, viewModel::addGoal, viewModel::deleteGoal),
-            failure = ui.failure?.takeIf { ui.passwordFor == null }?.let { uz.bellissimo.pdfcraft.ui.sheets.openFailureText(it) },
-            onDismissFailure = viewModel::dismissFailure,
-        )
+        ReaderState.Closed -> {
+            androidx.compose.runtime.LaunchedEffect(recents) { viewModel.fillMissingThumbnails() }
+            val thumbnails = androidx.compose.runtime.remember(thumbnailVersions) { uz.bellissimo.pdfcraft.ui.home.ThumbnailSource(thumbnailVersions, viewModel::thumbnailFile) }
+            androidx.compose.runtime.CompositionLocalProvider(uz.bellissimo.pdfcraft.ui.home.LocalThumbnails provides thumbnails) {
+                HomeScreen(
+                    recents = recents,
+                    library = library,
+                    starredOnly = ui.starredOnly,
+                    tagFilter = ui.tagFilter,
+                    settings = settings,
+                    actions = viewModel,
+                    onOpenFile = pickFile,
+                    onCreatePdf = { creating = emptyList() },
+                    onOpenRecent = { viewModel.open(it.uri) },
+                    onSettings = viewModel::updateSettings,
+                    onLanguage = onLanguage,
+                    readingLog = readingLog,
+                    goals = GoalActions(viewModel::refreshUsage, viewModel::addGoal, viewModel::deleteGoal, notion),
+                    failure = ui.failure?.takeIf { ui.passwordFor == null }?.let { uz.bellissimo.pdfcraft.ui.sheets.openFailureText(it) },
+                    onDismissFailure = viewModel::dismissFailure,
+                )
+            }
+        }
     }
 
     OpenFailureDialogs(

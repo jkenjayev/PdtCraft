@@ -63,7 +63,7 @@ class DragController<T> {
 }
 
 /**
- * Hold to pick the item up. Letting go without moving calls [onHeld] (the item's menu);
+ * Hold to pick the item up. Letting go without moving calls [onHeld];
  * letting go over a target calls [onDrop] with that target's key.
  */
 @Composable

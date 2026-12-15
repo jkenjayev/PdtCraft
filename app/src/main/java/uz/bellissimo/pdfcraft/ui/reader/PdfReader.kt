@@ -1,5 +1,26 @@
 package uz.bellissimo.pdfcraft.ui.reader
 
+import uz.bellissimo.pdfcraft.domain.TextPicking
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.EditNote
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalDensity
 import android.content.ClipData
 import android.net.Uri
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -170,8 +191,27 @@ private const val SEARCH_DEBOUNCE_MS = 300L
 
 private data class PageKey(val page: Int, val width: Int, val colors: PageColors, val revision: Int)
 
+/** Width of the quick, blurry first draw of a page, shown while the sharp one is made. */
+private fun previewWidth(widthPx: Int): Int = (widthPx / 4).coerceIn(120, 320)
+
+/** Pages drawn ahead of the reader, below the last one on screen. */
+private const val PREFETCH_PAGES = 2
+
+/** Draws one page into [cache] unless it is there; null when the page cannot be drawn. */
+private fun renderInto(session: PdfSession, cache: LruCache<PageKey, ImageBitmap>, key: PageKey): ImageBitmap? =
+    cache.get(key) ?: try {
+        session.render(key.page, key.width).toBitmap().asImageBitmap().also { cache.put(key, it) }
+    } catch (_: PdfException) {
+        null
+    } catch (_: OutOfMemoryError) {
+        cache.evictAll()
+        null
+    }
+
 private sealed interface PageImage {
     class Ready(val bitmap: ImageBitmap) : PageImage
+    /** The quick, blurry draw shown until [Ready] arrives. */
+    class Preview(val bitmap: ImageBitmap) : PageImage
     data object Failed : PageImage
 }
 
@@ -197,17 +237,32 @@ private sealed interface Entry {
 }
 
 /** What a page does with touches while a tool is active. Points are in page points. */
+/** The jobs of the open document: the last change asked for, and the text selection being looked up. */
+private class ChangeQueue {
+    var last: kotlinx.coroutines.Job? = null
+    var selecting: kotlinx.coroutines.Job? = null
+}
+
 private class PageGestures(
     val tool: EditTool,
     val onTap: (PagePoint) -> Unit,
     val onLongPress: (PagePoint) -> Unit,
     val onStroke: (List<StrokePoint>) -> Unit,
     val onRange: (PagePoint, PagePoint) -> Unit,
+    /** Dragging after a hold: stretches the held word's selection to the finger. */
+    val onExtend: (PagePoint, PagePoint) -> Unit = onRange,
 )
 
 /** Edit-mode drawing on one page: the selected text and the strokes not yet committed. */
 /** The notes on one page while reading, and what a tap on one does. */
 private class PageNotes(val spots: List<Comment>, val onOpen: ((Comment) -> Unit)?)
+
+/**
+ * Hold on text while reading: [onHold] selects the held word (switching to the Highlight tool),
+ * and dragging without lifting stretches the selection through [onExtend]. [active] is checked
+ * when the hold starts, so edit mode's own gestures are not doubled.
+ */
+private class PageHold(val active: () -> Boolean, val onHold: (PagePoint) -> Unit, val onExtend: (PagePoint, PagePoint) -> Unit)
 
 private class PageEdits(
     val gestures: PageGestures, val selection: TextSelection?, val ink: List<List<StrokePoint>>, val inkColor: Color,
@@ -217,6 +272,10 @@ private class PageEdits(
 
 /** Height the reading toolbar takes with its gap, in dp. */
 private const val TOOLBAR_SPACE = 64
+
+/** Room kept under the scroll bar for the page pill and the toolbar. */
+private const val SCROLLBAR_BOTTOM_CLEARANCE = 132
+
 private val NOTE_MARK = Color(0xFF0A7563)
 private val NOTE_SHADOW = Color(0x33000000)
 private val FIELD_FILL = Color(0x331E88E5)
@@ -247,6 +306,8 @@ fun PdfReader(
     onMerge: () -> Unit,
     tabsChip: @Composable () -> Unit = {},
     closeRequests: Int = 0,
+    /** The changes were written into the open file itself (not a copy). */
+    onSavedInPlace: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -277,7 +338,7 @@ fun PdfReader(
     var editing by remember { mutableStateOf(false) }
     var tool by remember { mutableStateOf(EditTool.MARKUP) }
     var pen by remember { mutableStateOf(PenWidth.DEFAULT) }
-    // A tap on the page hides the bars for reading; another brings them back.
+    // A tap on the page, or scrolling on through the pages, hides the bars; a tap or scrolling back brings them back.
     var immersive by remember(document.uri) { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<Comment?>(null) }
     var rewording by remember { mutableStateOf<Comment?>(null) }
@@ -320,9 +381,15 @@ fun PdfReader(
     var unsavedPrompt by remember { mutableStateOf(false) }
     var signature by remember { mutableStateOf(signatures.load()) }
 
-    /** Runs one change of the document off the main thread, then redraws the pages. */
+    // Document changes run one after another, in the order they were asked for, so a Save
+    // started right after a change (or after the last stroke is committed) always includes it.
+    val queue = remember(session) { ChangeQueue() }
+
+    /** Runs one change of the document off the main thread, after the ones before it, then redraws the pages. */
     fun change(after: () -> Unit = {}, block: () -> Unit) {
-        scope.launch {
+        val previous = queue.last
+        queue.last = scope.launch {
+            previous?.join()
             val error = withContext(Dispatchers.Default) {
                 try {
                     block()
@@ -365,16 +432,35 @@ fun PdfReader(
         editing = false
     }
 
+    /**
+     * Selects text; only the newest request counts, so a drag never shows an older selection.
+     * A hold that lands between words tries the points around it; when nothing is found the user
+     * is told why (no text on a scanned page, or no word under the finger).
+     */
     fun select(page: Int, from: PagePoint, to: PagePoint, unit: SelectUnit) {
-        scope.launch {
+        queue.selecting?.cancel()
+        queue.selecting = scope.launch {
             val found = withContext(Dispatchers.Default) {
-                try {
-                    session.select(page, from, to, unit)
-                } catch (_: PdfException) {
-                    null
+                TextPicking.near(from, to, unit).firstNotNullOfOrNull { (a, b) ->
+                    try {
+                        session.select(page, a, b, unit)
+                    } catch (_: PdfException) {
+                        null
+                    }
                 }
             }
-            if (found != null) selection = found
+            if (found != null) {
+                selection = found
+            } else if (unit == SelectUnit.WORD) {
+                val hasText = withContext(Dispatchers.Default) {
+                    try {
+                        session.text(page).isNotBlank()
+                    } catch (_: PdfException) {
+                        false
+                    }
+                }
+                toast(context.getString(if (hasText) R.string.no_text_here else R.string.no_text_page))
+            }
         }
     }
 
@@ -413,6 +499,12 @@ fun PdfReader(
             if (stroke.isNotEmpty()) ink += stroke
         },
         onRange = { from, to -> select(page, from, to, SelectUnit.EXACT) },
+        onExtend = { held, to ->
+            // Start from the beginning of the held word, not the middle where the finger landed.
+            val word = selection?.takeIf { it.page == page }?.rects?.firstOrNull { held.x in it.x0..it.x1 && held.y in it.y0..it.y1 }
+            val from = word?.let { PagePoint(it.x0 + 0.5f, (it.y0 + it.y1) / 2f) } ?: held
+            select(page, from, to, SelectUnit.EXACT)
+        },
     )
 
     fun loadComments() {
@@ -478,7 +570,7 @@ fun PdfReader(
     }
 
     /** The document with every change so far, or null with a message shown when it cannot be produced. */
-    suspend fun editedBytes(): ByteArray? = withContext(Dispatchers.Default) {
+    suspend fun bytesNow(): ByteArray? = withContext(Dispatchers.Default) {
         try {
             session.toBytes()
         } catch (_: PdfException) {
@@ -486,6 +578,12 @@ fun PdfReader(
         } catch (_: OutOfMemoryError) {
             null
         }
+    }
+
+    /** The document as bytes, once every change asked for so far is done. */
+    suspend fun editedBytes(): ByteArray? {
+        queue.last?.join()
+        return bytesNow()
     }
 
     fun saved() {
@@ -530,6 +628,7 @@ fun PdfReader(
             }
             if (ok) {
                 saved()
+                onSavedInPlace()
                 then()
             } else {
                 toast(context.getString(R.string.save_copy_instead))
@@ -664,7 +763,8 @@ fun PdfReader(
     val toolbar = listOf(
         tile(Icons.Default.Search, R.string.search) { searching = true },
         tile(Icons.AutoMirrored.Filled.List, R.string.pages) { panel = Panel.PAGES },
-        tile(Icons.Default.Edit, R.string.edit) { searching = false; immersive = false; tool = EditTool.MARKUP; editing = true; showTools = true },
+        // Edit opens with the tool used last; the Tools button on the tool card changes it.
+        tile(Icons.Default.Edit, R.string.edit) { searching = false; immersive = false; editing = true; showTools = true },
         tile(Icons.Default.MoreVert, R.string.more) { panel = Panel.MORE },
     )
 
@@ -673,23 +773,17 @@ fun PdfReader(
     BackHandler(enabled = editing) { leaveEdit() }
 
     // A page tool takes the whole screen; the reader under it is not drawn, so it cannot be touched through it.
-    if (pageTool == null) Box(Modifier.fillMaxSize().background(if (colors.isDark) PdfCraftColors.NightPage else MaterialTheme.colorScheme.background)) {
-        Column(Modifier.fillMaxSize()) {
-            val progress = "${current + 1}/$count · ${stringResource(R.string.percent_read, ReadingProgress.percent(current, count))}"
-            if (editing) {
-                EditTopBar(document.name, progress, canUndo, canRedo, onBack = ::leaveEdit, onUndo = { selection = null; change { session.undo() } }, onRedo = { change { session.redo() } }, onDone = ::leaveEdit, dirty = dirty, onSave = { saveInPlace {} })
-            } else if (searching) {
-                SearchBar(
-                    query, onQuery = { query = it }, caseSensitive, onCase = { caseSensitive = !caseSensitive }, results,
-                    highlightAll, onHighlightAll = { highlightAll = !highlightAll },
-                    onPrevious = { results = results.previous() }, onNext = { results = results.next() }, onClose = { searching = false },
-                )
-            } else if (immersive) {
-                Spacer(Modifier.statusBarsPadding())
-            } else {
-                PdfTopBar(document.name, progress, ::requestClose, dirty, onSave = { saveInPlace {} }, tabsChip)
-            }
-            BoxWithConstraints(Modifier.fillMaxSize()) {
+    val pageBackground = if (colors.isDark) PdfCraftColors.NightPage else MaterialTheme.colorScheme.background
+    // The bars float over the pages: the list keeps a fixed top padding the size of the title bar,
+    // so hiding and showing the bars slides them without moving the page under the finger.
+    var topBarPx by remember { mutableIntStateOf(0) }
+    var toolCardPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val hideOnScroll = rememberHideOnScroll(enabled = !editing && !searching) { immersive = it }
+    if (pageTool == null) Box(Modifier.fillMaxSize().background(pageBackground)) {
+        val progress = "${current + 1}/$count · ${stringResource(R.string.percent_read, ReadingProgress.percent(current, count))}"
+        Box(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.fillMaxSize().nestedScroll(hideOnScroll)) {
                 viewport = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
                 val viewWidth = constraints.maxWidth.toFloat()
                 val widthPx = (constraints.maxWidth * Zoom.renderScale(zoom)).coerceIn(1, MAX_RENDER_WIDTH)
@@ -702,6 +796,8 @@ fun PdfReader(
                 }
                 LazyColumn(
                     state = listState, verticalArrangement = Arrangement.spacedBy(6.dp),
+                    // While editing, the last page can scroll up clear of the tool card.
+                    contentPadding = PaddingValues(top = with(density) { topBarPx.toDp() }, bottom = if (editing) with(density) { toolCardPx.toDp() } + 64.dp else 0.dp),
                     modifier = Modifier.fillMaxSize()
                         // Two fingers zoom; one finger still scrolls the list and, when zoomed, slides the page sideways.
                         .pointerInput(viewWidth) {
@@ -739,10 +835,36 @@ fun PdfReader(
                             )
                         } else null
                         val notes = PageNotes(pageNotes.filter { it.page == page && it.kind == "Text" }, if (editing) null else { note -> viewing = note })
-                        PdfPage(session, page, widthPx, applied, cache, marks, revision, edits, notes, pen.points)
+                        val hold = PageHold(
+                            active = { !editing },
+                            onHold = { at ->
+                                searching = false
+                                immersive = false
+                                tool = EditTool.MARKUP
+                                editing = true
+                                select(page, at, at, SelectUnit.WORD)
+                            },
+                            onExtend = { held, to -> gesturesFor(page).onExtend(held, to) },
+                        )
+                        PdfPage(session, page, widthPx, applied, cache, marks, revision, edits, notes, pen.points, hold)
+                    }
+                }
+                // Draws the next pages ahead while reading, so they are ready when they scroll in.
+                LaunchedEffect(session, widthPx, applied, revision) {
+                    val colorsNow = applied ?: return@LaunchedEffect
+                    snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.distinctUntilChanged().collectLatest { last ->
+                        if (last < 0) return@collectLatest
+                        for (page in last + 1..minOf(last + PREFETCH_PAGES, count - 1)) {
+                            withContext(Dispatchers.Default) { renderInto(session, cache, PageKey(page, widthPx, colorsNow, revision)) }
+                        }
                     }
                 }
                 PageShade(settings)
+                // Clear of the title bar above and the page pill and toolbar below.
+                ReaderScrollbar(
+                    listState,
+                    PaddingValues(top = with(density) { topBarPx.toDp() } + 8.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + SCROLLBAR_BOTTOM_CLEARANCE.dp),
+                )
                 val pill = @Composable {
                     Text(
                         if (Zoom.isZoomed(zoom)) "${current + 1} / $count  ·  ${Zoom.percent(zoom)}%" else "${current + 1} / $count",
@@ -751,9 +873,10 @@ fun PdfReader(
                     )
                 }
                 if (editing) {
-                    // While editing the page pill sits a fixed way up, clear of the tool card, as in the original.
-                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 200.dp)) { pill() }
+                    // The page pill sits just above the tool card (and the selection card when it shows).
                     Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+                        pill()
+                        Spacer(Modifier.height(8.dp))
                         selection?.let { chosen ->
                             SelectionCard(
                                 chosen.text, colorOf(EditTool.MARKUP), onColor = { toolColors[EditTool.MARKUP] = it },
@@ -773,14 +896,56 @@ fun PdfReader(
                             )
                             Spacer(Modifier.height(8.dp))
                         }
-                        EditToolCard(tool, colorOf(tool), onTools = { showTools = true })
+                        EditToolCard(tool, colorOf(tool), onTools = { showTools = true }, Modifier.onSizeChanged { toolCardPx = it.height })
                     }
                 } else {
                     Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         pill()
                         // The pill stays where it is when the bars are hidden, as in the original.
-                        if (!immersive) ReaderToolbar(toolbar, Modifier.padding(top = 8.dp)) else Spacer(Modifier.height(TOOLBAR_SPACE.dp))
+                        Box(Modifier.fillMaxWidth().heightIn(min = TOOLBAR_SPACE.dp), contentAlignment = Alignment.BottomCenter) {
+                            // Plain (not ColumnScope) overload: the toolbar slides, the box keeps its height.
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = !immersive,
+                                enter = slideInVertically(tween(BAR_ANIMATION_MS)) { it } + fadeIn(tween(BAR_ANIMATION_MS)),
+                                exit = slideOutVertically(tween(BAR_ANIMATION_MS)) { it } + fadeOut(tween(BAR_ANIMATION_MS)),
+                            ) { ReaderToolbar(toolbar, Modifier.padding(top = 8.dp)) }
+                        }
                     }
+                }
+            }
+            // Keeps the status bar readable over the pages while the title bar is hidden.
+            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(pageBackground))
+            Box(Modifier.fillMaxWidth().onSizeChanged { if (it.height > 0) topBarPx = it.height }) {
+                if (editing) {
+                    // Strokes not yet committed count as the newest change: Undo takes the last one back,
+                    // Redo waits until they are committed, and Save commits them first.
+                    val pending = ink.isNotEmpty()
+                    EditTopBar(
+                        document.name, progress, canUndo || pending, canRedo && !pending, onBack = ::leaveEdit,
+                        onUndo = {
+                            selection = null
+                            if (pending) {
+                                ink.removeAt(ink.lastIndex)
+                                if (ink.isEmpty()) inkPage = -1
+                            } else {
+                                change { session.undo() }
+                            }
+                        },
+                        onRedo = { selection = null; change { session.redo() } }, onDone = ::leaveEdit, dirty = dirty || pending,
+                        onSave = { commitInk(); saveInPlace {} },
+                    )
+                } else if (searching) {
+                    SearchBar(
+                        query, onQuery = { query = it }, caseSensitive, onCase = { caseSensitive = !caseSensitive }, results,
+                        highlightAll, onHighlightAll = { highlightAll = !highlightAll },
+                        onPrevious = { results = results.previous() }, onNext = { results = results.next() }, onClose = { searching = false },
+                    )
+                } else {
+                    AnimatedVisibility(
+                        !immersive,
+                        enter = slideInVertically(tween(BAR_ANIMATION_MS)) { -it } + fadeIn(tween(BAR_ANIMATION_MS)),
+                        exit = slideOutVertically(tween(BAR_ANIMATION_MS)) { -it } + fadeOut(tween(BAR_ANIMATION_MS)),
+                    ) { PdfTopBar(document.name, progress, ::requestClose, dirty, onSave = { saveInPlace {} }, tabsChip) }
                 }
             }
         }
@@ -791,7 +956,9 @@ fun PdfReader(
         Panel.PAGES -> PagesSheet(count, current, ::jump, onDismiss = { panel = null }) { page -> PdfPage(session, page, THUMB_WIDTH, applied, cache, null, revision, null) }
         Panel.CONTENTS -> ContentsSheet(session.outline, bookmarks.sorted(), count, ::jump, onToggleBookmark, onDismiss = { panel = null })
         Panel.COLORS -> ColorsSheet(settings, onSettings, onDismiss = { panel = null })
-        Panel.GOTO -> GoToPageSheet(count, current, ::jump, onDismiss = { panel = null })
+        Panel.GOTO -> GoToPageSheet(count, current, ::jump, onDismiss = { panel = null }, outline = session.outline, bookmarks = bookmarks) { page ->
+            PdfPage(session, page, THUMB_WIDTH, applied, cache, null, revision, null)
+        }
         Panel.INFO -> {
             val size = remember(session, current) {
                 try {
@@ -815,10 +982,12 @@ fun PdfReader(
         is Entry.Note -> TextEntrySheet(
             stringResource(R.string.new_note), stringResource(R.string.write_note), stringResource(R.string.save_note),
             onConfirm = { text -> entry = null; change { session.addNote(open.page, open.at, text, colorOf(EditTool.NOTE)) } }, onDismiss = { entry = null },
+            icon = androidx.compose.material.icons.Icons.Default.EditNote, tone = uz.bellissimo.pdfcraft.ui.components.Tone.NOTE,
         )
         is Entry.Typed -> TextEntrySheet(
             stringResource(R.string.add_text), stringResource(R.string.type_here), stringResource(R.string.add),
             onConfirm = { text -> entry = null; change { session.addText(open.page, open.at, text, colorOf(EditTool.TEXT)) } }, onDismiss = { entry = null },
+            icon = androidx.compose.material.icons.Icons.Default.TextFields,
         )
         is Entry.Fill -> if (open.target.kind == FormKind.CHOICE) {
             ChoiceSheet(
@@ -865,12 +1034,13 @@ fun PdfReader(
     rewording?.let { comment ->
         TextEntrySheet(
             stringResource(R.string.edit_note), stringResource(R.string.write_note), stringResource(R.string.save),
+            icon = androidx.compose.material.icons.Icons.Default.EditNote, tone = uz.bellissimo.pdfcraft.ui.components.Tone.NOTE,
             onConfirm = { text -> rewording = null; change { session.setCommentText(comment, text) } }, onDismiss = { rewording = null; viewing = comment },
             initial = comment.text,
         )
     }
     if (unsavedPrompt) {
-        ToolSheet(onDismiss = { unsavedPrompt = false }, title = stringResource(R.string.unsaved_title), subtitle = stringResource(R.string.unsaved_body_here)) {
+        ToolSheet(onDismiss = { unsavedPrompt = false }, title = stringResource(R.string.unsaved_title), subtitle = stringResource(R.string.unsaved_body_here), icon = androidx.compose.material.icons.Icons.Default.Save) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(onClick = { unsavedPrompt = false; saveInPlace(onBack) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.m_save), fontWeight = FontWeight.Bold) }
                 TextButton(onClick = { unsavedPrompt = false; onBack() }) { Text(stringResource(R.string.discard_changes), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) }
@@ -894,7 +1064,7 @@ fun PdfReader(
 /** The rounded card at the top of the PDF reader: back, file name, "page/pages · percent". */
 @Composable
 private fun PdfTopBar(title: String, progress: String, onBack: () -> Unit, dirty: Boolean, onSave: () -> Unit, tabsChip: @Composable () -> Unit) {
-    Surface(shadowElevation = 4.dp, shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)) {
+    Surface(shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
             Text(if (dirty) "• $title" else title, Modifier.weight(1f).padding(start = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -930,7 +1100,7 @@ internal fun SearchBar(
         results.searching || results.hits.isNotEmpty() -> stringResource(R.string.searching)
         else -> stringResource(R.string.no_matches)
     }
-    Surface(shadowElevation = 4.dp, shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)) {
+    Surface(shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)) {
         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 12.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
@@ -973,8 +1143,9 @@ internal fun SearchBar(
 @Composable
 private fun PdfPage(
     session: PdfSession, page: Int, widthPx: Int, colors: PageColors?, cache: LruCache<PageKey, ImageBitmap>, marks: PageMarks?, revision: Int, edits: PageEdits?,
-    notes: PageNotes? = null, penPoints: Float = PenWidth.DEFAULT.points,
+    notes: PageNotes? = null, penPoints: Float = PenWidth.DEFAULT.points, hold: PageHold? = null,
 ) {
+    val holdNow = rememberUpdatedState(hold)
     val size = remember(session, page, revision) {
         try {
             session.pageSize(page)
@@ -982,22 +1153,18 @@ private fun PdfPage(
             null
         }
     }
-    val image by produceState<PageImage?>(initialValue = null, session, page, widthPx, colors, revision) {
-        if (revision == 0) value = null
+    val image by produceState<PageImage?>(initialValue = colors?.let { cache.get(PageKey(page, widthPx, it, revision)) }?.let(PageImage::Ready), session, page, widthPx, colors, revision) {
+        // After a zoom or colour change the previous picture stays up until the new one is drawn.
         if (colors == null) return@produceState
         val key = PageKey(page, widthPx, colors, revision)
-        value = cache.get(key)?.let(PageImage::Ready) ?: withContext(Dispatchers.Default) {
-            try {
-                val bitmap = session.render(page, widthPx).toBitmap().asImageBitmap()
-                cache.put(key, bitmap)
-                PageImage.Ready(bitmap)
-            } catch (_: PdfException) {
-                PageImage.Failed
-            } catch (_: OutOfMemoryError) {
-                cache.evictAll()
-                PageImage.Failed
-            }
+        cache.get(key)?.let { value = PageImage.Ready(it); return@produceState }
+        // A quick small draw first, so a page scrolled into view shows at once, then the sharp one.
+        // While an edit redraws a page, the old picture stays instead of the blurry one.
+        if (value == null) {
+            val preview = withContext(Dispatchers.Default) { renderInto(session, cache, PageKey(page, previewWidth(widthPx), colors, revision)) }
+            if (preview != null && value == null) value = PageImage.Preview(preview)
         }
+        value = withContext(Dispatchers.Default) { renderInto(session, cache, key) }?.let(PageImage::Ready) ?: PageImage.Failed
     }
     val pageWidth = size?.width ?: 0f
     var boxWidth by remember { mutableStateOf(0) }
@@ -1019,6 +1186,31 @@ private fun PdfPage(
                     notes?.onOpen?.invoke(hit)
                 }
             }
+            // Reading mode: hold on text to select it, then drag to stretch the selection.
+            .pointerInput(pageWidth) {
+                if (pageWidth <= 0f) return@pointerInput
+                val perPixel = pageWidth / this.size.width.coerceAtLeast(1)
+                var anchor = PagePoint(0f, 0f)
+                var on = false
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        val hold = holdNow.value
+                        on = hold != null && hold.active()
+                        if (on) {
+                            anchor = PagePoint(it.x * perPixel, it.y * perPixel)
+                            hold?.onHold?.invoke(anchor)
+                        }
+                    },
+                    onDrag = { change, _ ->
+                        if (on) {
+                            change.consume()
+                            holdNow.value?.onExtend?.invoke(anchor, PagePoint(change.position.x * perPixel, change.position.y * perPixel))
+                        }
+                    },
+                    onDragEnd = { on = false },
+                    onDragCancel = { on = false },
+                )
+            }
             .pointerInput(edits?.gestures?.tool, pageWidth) {
                 val active = gestures.value?.tool ?: return@pointerInput
                 if (pageWidth <= 0f) return@pointerInput
@@ -1031,7 +1223,14 @@ private fun PdfPage(
                         onDragEnd = { gestures.value?.onStroke?.invoke(live); live = emptyList() },
                         onDragCancel = { live = emptyList() },
                     )
-                    EditTool.MARKUP -> detectTapGestures(onLongPress = { gestures.value?.onLongPress?.invoke(point(it)) })
+                    // Hold on a word to select it, then drag without lifting to stretch the selection.
+                    EditTool.MARKUP -> {
+                        var anchor = PagePoint(0f, 0f)
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { anchor = point(it); gestures.value?.onLongPress?.invoke(anchor) },
+                            onDrag = { change, _ -> change.consume(); gestures.value?.onExtend?.invoke(anchor, point(change.position)) },
+                        )
+                    }
                     else -> detectTapGestures(onTap = { gestures.value?.onTap?.invoke(point(it)) })
                 }
             }
@@ -1084,8 +1283,12 @@ private fun PdfPage(
     ) {
         when (val shown = image) {
             is PageImage.Ready -> Image(shown.bitmap, stringResource(R.string.page_n, page + 1), Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+            is PageImage.Preview -> Image(shown.bitmap, stringResource(R.string.page_n, page + 1), Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low)
             PageImage.Failed -> Text(stringResource(R.string.reason_generic), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            null -> CircularProgressIndicator()
+            // A blank sheet with its number, instead of a spinner, while the first draw is made.
+            null -> Box(Modifier.fillMaxSize().background(if (colors?.isDark == true) PdfCraftColors.NightPage else Color.White), contentAlignment = Alignment.Center) {
+                Text((page + 1).toString(), color = Color(0x33000000).takeUnless { colors?.isDark == true } ?: Color(0x33FFFFFF), style = MaterialTheme.typography.headlineMedium)
+            }
         }
         val chosen = edits?.selection
         val first = chosen?.rects?.firstOrNull()

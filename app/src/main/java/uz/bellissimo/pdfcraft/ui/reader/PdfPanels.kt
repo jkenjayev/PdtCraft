@@ -1,5 +1,25 @@
 package uz.bellissimo.pdfcraft.ui.reader
 
+import uz.bellissimo.pdfcraft.domain.QuickKind
+import uz.bellissimo.pdfcraft.domain.PageJump
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Numbers
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -136,7 +156,7 @@ fun ColorsSheet(settings: Settings, onSettings: ((Settings) -> Settings) -> Unit
         ReadingColors.GREEN_ON_BLACK to R.string.reading_green,
         ReadingColors.CUSTOM to R.string.reading_custom,
     )
-    ToolSheet(onDismiss, stringResource(R.string.reading_title), stringResource(R.string.reading_sub)) {
+    ToolSheet(onDismiss, stringResource(R.string.reading_title), stringResource(R.string.reading_sub), icon = Icons.Default.Palette) {
         modes.forEach { (mode, label) ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -181,35 +201,131 @@ private fun ShadeSlider(label: String, percent: Int, onChange: (Int) -> Unit) {
 }
 
 @Composable
-fun GoToPageSheet(count: Int, current: Int, onGo: (Int) -> Unit, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf("${current + 1}") }
-    val page = text.toIntOrNull()?.takeIf { it in 1..count }
-    ToolSheet(onDismiss, stringResource(R.string.m_goto)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Bottom) {
+fun GoToPageSheet(
+    count: Int, current: Int, onGo: (Int) -> Unit, onDismiss: () -> Unit,
+    outline: List<uz.bellissimo.pdfcraft.engine.OutlineEntry> = emptyList(), bookmarks: Collection<Int> = emptyList(),
+    thumb: (@Composable (Int) -> Unit)? = null,
+) {
+    val last = (count - 1).coerceAtLeast(0)
+    // One chosen page (0-based); the strip, the slider, the field and the chips all follow it.
+    var chosen by remember { mutableIntStateOf(current.coerceIn(0, last)) }
+    var text by remember { mutableStateOf("${chosen + 1}") }
+    val typed = text.toIntOrNull()?.takeIf { it in 1..count }
+    val strip = rememberLazyListState(initialFirstVisibleItemIndex = chosen)
+    val scope = rememberCoroutineScope()
+    fun choose(page: Int, scroll: Boolean = true, animate: Boolean = true) {
+        chosen = page.coerceIn(0, last)
+        text = "${chosen + 1}"
+        if (scroll) scope.launch { if (animate) strip.animateScrollToItem(chosen) else strip.scrollToItem(chosen) }
+    }
+    val centred by remember {
+        derivedStateOf {
+            val info = strip.layoutInfo
+            val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
+            info.visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset + it.size / 2 - middle) }?.index ?: strip.firstVisibleItemIndex
+        }
+    }
+    // Swiping the strip chooses the page that comes to rest in the middle.
+    LaunchedEffect(strip) {
+        snapshotFlow { centred to strip.isScrollInProgress }.collect { (index, moving) -> if (moving && index != chosen) choose(index, scroll = false) }
+    }
+    val chapter = remember(outline, chosen) { PageJump.chapterOf(outline, chosen)?.title }
+    ToolSheet(onDismiss, stringResource(R.string.m_goto), stringResource(R.string.goto_hint), icon = Icons.Default.Numbers, fullHeight = thumb != null) {
+        // Where the chosen page is: its number, and its chapter when the file has contents.
+        Text(
+            stringResource(R.string.page_of, chosen + 1, count), Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+        )
+        Text(
+            chapter ?: " ", Modifier.fillMaxWidth().padding(top = 2.dp), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(10.dp))
+        if (thumb != null && count > 0) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val side = (maxWidth - STRIP_ITEM) / 2
+                LazyRow(
+                    state = strip, flingBehavior = rememberSnapFlingBehavior(strip),
+                    contentPadding = PaddingValues(horizontal = side.coerceAtLeast(0.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(STRIP_GAP),
+                    modifier = Modifier.fillMaxWidth().height(STRIP_HEIGHT),
+                ) {
+                    items(count, key = { it }) { index ->
+                        val on = index == chosen
+                        val scale by animateFloatAsState(if (on) 1f else 0.84f, label = "thumb")
+                        Column(
+                            Modifier.width(STRIP_ITEM).graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (on) 1f else 0.8f }
+                                .clickable(onClickLabel = stringResource(R.string.page_n, index + 1)) { if (on) onGo(index) else choose(index) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(10.dp))
+                                    .border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.TopCenter,
+                            ) { thumb(index) }
+                            Text("${index + 1}", Modifier.padding(top = 4.dp), fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+        // The slider crosses a long book in one move; the strip is for the pages around it.
+        if (count > 1) {
+            Slider(
+                value = chosen.toFloat(), onValueChange = { choose(it.roundToInt(), animate = false) },
+                valueRange = 0f..last.toFloat(), modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
+        }
+        // Quick jumps: start, where you were reading, end, and the bookmarks.
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PageJump.quickPages(count, current, bookmarks).forEach { quick ->
+                val label = when (quick.kind) {
+                    QuickKind.START -> stringResource(R.string.first)
+                    QuickKind.HERE -> stringResource(R.string.goto_here, quick.page + 1)
+                    QuickKind.END -> stringResource(R.string.last)
+                    QuickKind.BOOKMARK -> "${quick.page + 1}"
+                }
+                FilterChip(
+                    selected = quick.page == chosen, onClick = { choose(quick.page) }, label = { Text(label) },
+                    leadingIcon = if (quick.kind == QuickKind.BOOKMARK) ({ Icon(Icons.Default.Bookmark, null, Modifier.size(16.dp)) }) else null,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        // Type a number and Go, on one line.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = text,
-                onValueChange = { new -> text = new.filter(Char::isDigit).take(6) },
-                modifier = Modifier.width(150.dp),
+                onValueChange = { new ->
+                    text = new.filter(Char::isDigit).take(6)
+                    text.toIntOrNull()?.takeIf { it in 1..count }?.let { n -> chosen = n - 1; scope.launch { strip.animateScrollToItem(n - 1) } }
+                },
+                modifier = Modifier.width(120.dp),
                 singleLine = true,
-                isError = text.isNotEmpty() && page == null,
-                textStyle = MaterialTheme.typography.headlineMedium.copy(textAlign = TextAlign.Center),
+                isError = text.isNotEmpty() && typed == null,
+                shape = RoundedCornerShape(14.dp),
+                textStyle = MaterialTheme.typography.titleLarge.copy(textAlign = TextAlign.Center),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { page?.let { onGo(it - 1) } }),
+                keyboardActions = KeyboardActions(onGo = { typed?.let { onGo(it - 1) } }),
             )
-            Text(stringResource(R.string.of_pages, count), Modifier.padding(start = 12.dp, bottom = 12.dp), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.of_pages, count), Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.weight(1f))
+            Button(
+                onClick = { typed?.let { onGo(it - 1) } }, enabled = typed != null, shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.heightIn(min = 52.dp),
+            ) { Text(stringResource(R.string.go), fontWeight = FontWeight.Bold) }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(onClick = { text = "1" }) { Text(stringResource(R.string.first)) }
-            TextButton(onClick = { text = "$count" }) { Text(stringResource(R.string.last)) }
-        }
-        Button(onClick = { page?.let { onGo(it - 1) } }, Modifier.fillMaxWidth(), enabled = page != null) { Text(stringResource(R.string.go)) }
     }
 }
+
+private val STRIP_ITEM = 96.dp
+private val STRIP_GAP = 4.dp
+private val STRIP_HEIGHT = 168.dp
 
 /** "Document info" for a PDF: name, pages, size, and the size of the page being read. */
 @Composable
 fun PdfInfoSheet(document: LoadedDocument, pageCount: Int, page: Int, pageSize: PageSize?, onDismiss: () -> Unit) {
-    ToolSheet(onDismiss, stringResource(R.string.info_title)) {
+    ToolSheet(onDismiss, stringResource(R.string.info_title), icon = Icons.Default.Info) {
         InfoRow(stringResource(R.string.info_name), document.name)
         InfoRow(stringResource(R.string.pages), "$pageCount")
         InfoRow(stringResource(R.string.info_size), sizeText(document.sizeBytes))

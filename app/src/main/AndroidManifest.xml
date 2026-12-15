@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- No permissions on purpose: the app never uses the network, and files are reached
-         through the system picker or through intents that grant access to one document. -->
+    <!-- Internet only for the optional Notion link (ADR 0004): goals are read from a Notion table
+         and day totals are written to another, with the user's own integration key. Documents
+         never leave the phone. Files are reached through the system picker or through intents
+         that grant access to one document. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Keeps the background Notion check (if switched on) planned after the phone restarts. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".PdfCraftApp"
@@ -18,6 +23,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="locale|layoutDirection"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -100,5 +106,10 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_folder_info" />
         </receiver>
+        <!-- Background Notion sync; only the system may start it. -->
+        <service
+            android:name=".data.notion.NotionSyncJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

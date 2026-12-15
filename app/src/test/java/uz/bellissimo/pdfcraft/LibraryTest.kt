@@ -112,4 +112,38 @@ class LibraryTest {
         assertEquals(mapOf("a" to "f1"), library.folderOf)
         assertTrue(library.tags.isEmpty() && library.tagsOf.isEmpty())
     }
+
+    @Test fun `what was known under one uri moves to another`() {
+        val lib = uz.bellissimo.pdfcraft.domain.Library()
+            .withFolder("f", "Work", 0).withTag("t1", "a", 0).withTag("t2", "b", 0)
+            .moved("old", "f").tagToggled("old", "t1").tagToggled("new", "t2")
+        val after = lib.movedTo("old", "new")
+        org.junit.Assert.assertEquals(mapOf("new" to "f"), after.folderOf)
+        org.junit.Assert.assertEquals(mapOf("new" to setOf("t1", "t2")), after.tagsOf)
+        org.junit.Assert.assertSame(lib, lib.movedTo("x", "x"))
+    }
+
+    @Test fun `recent entries and bookmarks follow a file to its new uri`() {
+        val list = listOf(uz.bellissimo.pdfcraft.domain.RecentFile("old", "a.pdf", uz.bellissimo.pdfcraft.domain.FileKind.PDF, starred = true))
+        org.junit.Assert.assertEquals(listOf("new"), uz.bellissimo.pdfcraft.domain.RecentFiles.movedTo(list, "old", "new").map { it.uri })
+        org.junit.Assert.assertTrue(uz.bellissimo.pdfcraft.domain.RecentFiles.movedTo(list, "old", "new").single().starred)
+        val both = list + list.single().copy(uri = "new", starred = false)
+        org.junit.Assert.assertEquals(listOf("new"), uz.bellissimo.pdfcraft.domain.RecentFiles.movedTo(both, "old", "new").map { it.uri })
+        org.junit.Assert.assertEquals(
+            mapOf("new" to setOf(1, 2)),
+            uz.bellissimo.pdfcraft.data.Bookmarks.moved(mapOf("old" to setOf(1), "new" to setOf(2)), "old", "new"),
+        )
+    }
+
+    @Test fun `only entries from the same provider with the same name and type may be the same file`() {
+        val id = uz.bellissimo.pdfcraft.domain.FileIdentity
+        org.junit.Assert.assertEquals("com.android.providers.downloads.documents", id.authority("content://com.android.providers.downloads.documents/document/msf%3A78"))
+        org.junit.Assert.assertNull(id.authority("file:///sdcard/a.pdf"))
+        val list = listOf(
+            uz.bellissimo.pdfcraft.domain.RecentFile("content://p/raw:a", "a.pdf", uz.bellissimo.pdfcraft.domain.FileKind.PDF),
+            uz.bellissimo.pdfcraft.domain.RecentFile("content://q/a", "a.pdf", uz.bellissimo.pdfcraft.domain.FileKind.PDF),
+            uz.bellissimo.pdfcraft.domain.RecentFile("content://p/raw:b", "b.pdf", uz.bellissimo.pdfcraft.domain.FileKind.PDF),
+        )
+        org.junit.Assert.assertEquals(listOf("content://p/raw:a"), id.candidates(list, "content://p/msf:1", "a.pdf", uz.bellissimo.pdfcraft.domain.FileKind.PDF).map { it.uri })
+    }
 }

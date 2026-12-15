@@ -83,6 +83,17 @@ data class Library(
         return copy(tagsOf = if (next.isEmpty()) tagsOf - uri else tagsOf + (uri to next))
     }
 
+    /** What was known under [from] is now known under [to] (the same file reached another way). */
+    fun movedTo(from: String, to: String): Library {
+        if (from == to) return this
+        val folder = folderOf[from]
+        val tags = tagsOf[from].orEmpty() + tagsOf[to].orEmpty()
+        return copy(
+            folderOf = (folderOf - from).let { if (folder != null && to !in it) it + (to to folder) else it },
+            tagsOf = (tagsOf - from - to).let { if (tags.isNotEmpty()) it + (to to tags) else it },
+        )
+    }
+
     /** Drops everything known about a file that left the list. */
     fun forgot(uri: String): Library = copy(folderOf = folderOf - uri, tagsOf = tagsOf - uri)
 

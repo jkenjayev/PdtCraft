@@ -1,5 +1,15 @@
 package uz.bellissimo.pdfcraft.ui.tools
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PostAdd
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
+import androidx.compose.material.icons.filled.Warning
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -88,7 +98,7 @@ fun BusyDialog(message: String) {
     Dialog(onDismissRequest = {}) {
         Surface(shape = RoundedCornerShape(24.dp)) {
             Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(28.dp))
+                CircularProgressIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.primary)
                 Text(message, Modifier.padding(start = 16.dp))
             }
         }
@@ -164,31 +174,45 @@ fun OrganizeScreen(pageCount: Int, onBack: () -> Unit, onApply: (List<PagePlan>)
             }
         }
         Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)) {
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp)) {
+            // Every action fits on screen as an icon; long-press names it.
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
                 @Composable
-                fun tool(label: Int, onClick: () -> Unit) = TextButton(onClick = onClick, enabled = some) { Text(stringResource(label), fontWeight = FontWeight.Bold) }
-                tool(R.string.rotate_left) { pages = pages.turned(clockwise = false) }
-                tool(R.string.rotate_right) { pages = pages.turned(clockwise = true) }
-                tool(R.string.earlier) { pages = pages.earlier() }
-                tool(R.string.later) { pages = pages.later() }
-                tool(R.string.duplicate) { pages = pages.duplicated() }
-                tool(R.string.delete) {
+                fun tool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Int, danger: Boolean = false, onClick: () -> Unit) {
+                    val name = stringResource(label).trim('◀', '▶', '↺', '↻', ' ')
+                    val tint = when {
+                        !some -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        danger -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    Box(
+                        Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+                            enabled = some, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = name,
+                            onLongClick = { Toast.makeText(context, name, Toast.LENGTH_SHORT).show() }, onClick = onClick,
+                        ).semantics { contentDescription = name },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(icon, null, tint = tint) }
+                }
+                tool(Icons.AutoMirrored.Filled.RotateLeft, R.string.rotate_left) { pages = pages.turned(clockwise = false) }
+                tool(Icons.AutoMirrored.Filled.RotateRight, R.string.rotate_right) { pages = pages.turned(clockwise = true) }
+                tool(Icons.AutoMirrored.Filled.KeyboardArrowLeft, R.string.earlier) { pages = pages.earlier() }
+                tool(Icons.AutoMirrored.Filled.KeyboardArrowRight, R.string.later) { pages = pages.later() }
+                tool(Icons.Default.ContentCopy, R.string.duplicate) { pages = pages.duplicated() }
+                tool(Icons.Default.PostAdd, R.string.extract_to_file) { onExtract(plan(pages.selection())) }
+                tool(Icons.Default.Delete, R.string.delete, danger = true) {
                     val next = pages.deleted()
                     if (next == null) Toast.makeText(context, R.string.keep_one_page, Toast.LENGTH_SHORT).show() else pages = next
                 }
-                tool(R.string.extract_to_file) { onExtract(plan(pages.selection())) }
             }
         }
     }
 
     if (confirmLeave) {
-        AlertDialog(
-            onDismissRequest = { confirmLeave = false },
-            title = { Text(stringResource(R.string.discard_changes_q)) },
-            text = { Text(stringResource(R.string.changes_unsaved)) },
-            confirmButton = { TextButton(onClick = { confirmLeave = false; onBack() }) { Text(stringResource(R.string.discard)) } },
-            dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text(stringResource(R.string.keep_editing)) } },
-        )
+        uz.bellissimo.pdfcraft.ui.components.TintedDialog(
+            stringResource(R.string.discard_changes_q), onDismiss = { confirmLeave = false },
+            confirm = stringResource(R.string.discard), onConfirm = { confirmLeave = false; onBack() },
+            dismiss = stringResource(R.string.keep_editing), tone = uz.bellissimo.pdfcraft.ui.components.Tone.DANGER, icon = Icons.Default.Warning,
+        ) { Text(stringResource(R.string.changes_unsaved), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 

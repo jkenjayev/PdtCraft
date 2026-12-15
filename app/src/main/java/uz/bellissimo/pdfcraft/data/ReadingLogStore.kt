@@ -12,6 +12,7 @@ import uz.bellissimo.pdfcraft.domain.Goal
 import uz.bellissimo.pdfcraft.domain.GoalKind
 import uz.bellissimo.pdfcraft.domain.GoalMeasure
 import uz.bellissimo.pdfcraft.domain.GoalPeriod
+import uz.bellissimo.pdfcraft.domain.Notion
 import uz.bellissimo.pdfcraft.domain.ReadingLog
 
 /** The reading diary and goals, kept on this device. */
@@ -46,7 +47,8 @@ object ReadingLogCodec {
         for (goal in log.goals) {
             goals.put(
                 JSONObject().put("id", goal.id).put("kind", goal.kind.name).put("measure", goal.measure.name)
-                    .put("target", goal.target).put("period", goal.period.name).putOpt("uri", goal.fileUri).putOpt("name", goal.fileName),
+                    .put("target", goal.target).put("period", goal.period.name).putOpt("uri", goal.fileUri).putOpt("name", goal.fileName)
+                    .putOpt("title", goal.title).putOpt("notion", goal.notionId),
             )
         }
         return JSONObject().put("days", days).put("older", use(log.older)).put("olderBest", log.olderBest).put("goals", goals).toString()
@@ -106,6 +108,9 @@ object ReadingLogCodec {
         val target = json.optInt("target")
         val uri = json.optString("uri").ifEmpty { null }
         if (target <= 0 || (kind == GoalKind.FILE && uri == null)) return null
-        return Goal(id, kind, measure, target, period, uri, json.optString("name").ifEmpty { null })
+        return Goal(
+            id, kind, measure, target, period, uri, json.optString("name").ifEmpty { null },
+            json.optString("title").ifEmpty { null }?.take(Notion.MAX_TEXT), json.optString("notion").ifEmpty { null },
+        )
     }
 }

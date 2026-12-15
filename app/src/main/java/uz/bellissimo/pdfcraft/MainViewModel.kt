@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,7 +48,14 @@ data class MainUiState(
     val tagFilter: String? = null,
     /** Files another app shared that are waiting for the Create PDF screen. */
     val incoming: List<uz.bellissimo.pdfcraft.domain.MergeItem>? = null,
+    /** After several files were picked: how many opened, and what was left out or failed. */
+    val openNotice: OpenNotice? = null,
 )
+
+/** [picked] files were chosen, [opened] opened; at most [limit] can be open; [failed] could not be read. */
+data class OpenNotice(val opened: Int, val picked: Int, val limit: Int, val failed: Int) {
+    val skipped: Int get() = (picked - limit).coerceAtLeast(0)
+}
 
 /** What the home screen can ask for about folders, tags and the list itself. */
 interface LibraryActions {
@@ -56,8 +64,8 @@ interface LibraryActions {
     fun setStar(uri: String, starred: Boolean)
     fun removeRecent(uri: String)
 
-    /** Makes a folder and, when [moveUri] is given, puts that file into it. */
-    fun createFolder(name: String, color: Int, moveUri: String? = null)
+    /** Makes a folder and puts the files of [moveUris] (files of the list only) into it. */
+    fun createFolder(name: String, color: Int, moveUris: List<String> = emptyList())
     fun editFolder(id: String, name: String, color: Int)
     fun deleteFolder(id: String)
     fun moveToFolder(uri: String, folderId: String?)
@@ -84,6 +92,10 @@ class MainViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { java.util.UUID.randomUUID().toString() },
+    /** Called when the file being read is closed: a reading session has ended (Notion sync). */
+    private val onSessionEnded: () -> Unit = {},
+    /** First-page pictures of the files in the list. */
+    private val thumbnails: uz.bellissimo.pdfcraft.data.Thumbnails = uz.bellissimo.pdfcraft.data.Thumbnails.None,
 ) : ViewModel(), LibraryActions {
 
     private val state = MutableStateFlow(MainUiState())
@@ -96,6 +108,46 @@ class MainViewModel(
     val bookmarks: StateFlow<Map<String, Set<Int>>> get() = bookmarksStore.bookmarks
     val library: StateFlow<Library> get() = libraryStore.library
     val readingLog: StateFlow<uz.bellissimo.pdfcraft.domain.ReadingLog> get() = readingLogStore.log
+    val thumbnailVersions: StateFlow<Map<String, Long>> get() = thumbnails.pictures
+
+    /** Where the picture of [uri] is kept, while [thumbnailVersions] has it. */
+    fun thumbnailFile(uri: String): java.io.File? = thumbnails.fileOf(uri)
+
+    /** Files whose picture was already attempted this session, so a file that cannot be drawn is not read again. */
+    private val thumbnailTried = mutableSetOf<String>()
+    private var thumbnailFill: kotlinx.coroutines.Job? = null
+
+    /**
+     * Draws the pictures missing from the list (files opened before pictures existed), one file at
+     * a time in the background. Files over [THUMBNAIL_FILL_MAX_BYTES] or of unknown size are left
+     * for their next opening, which draws them anyway.
+     */
+    fun fillMissingThumbnails() {
+        if (thumbnailFill?.isActive == true) return
+        thumbnailFill = viewModelScope.launch {
+            while (true) {
+                // Waits while a file is being read, so the reader gets the memory and storage first.
+                state.first { it.reader == ReaderState.Closed }
+                val have = thumbnails.pictures.value
+                val next = recentsStore.files.value.firstOrNull { it.uri !in have && it.uri !in thumbnailTried } ?: break
+                thumbnailTried += next.uri
+                withContext(io) {
+                    try {
+                        val size = source.describe(next.uri).size ?: return@withContext
+                        if (size > THUMBNAIL_FILL_MAX_BYTES) return@withContext
+                        val document = (loader.load(next.uri) as? LoadResult.Opened)?.document ?: return@withContext
+                        try {
+                            thumbnails.make(document)
+                        } finally {
+                            document.close()
+                        }
+                    } catch (_: Exception) {
+                        // A provider or parser failure leaves the type badge in place.
+                    }
+                }
+            }
+        }
+    }
 
     /** Brings the diary up to this moment, for a screen that is about to show it. */
     fun refreshUsage() = usage.flush()
@@ -153,14 +205,169 @@ class MainViewModel(
                 return@launch
             }
             when (result) {
-                is LoadResult.Opened -> onOpened(result.document)
+                is LoadResult.Opened -> onOpened(result.document, password)
                 is LoadResult.Failed -> onFailed(uri, result.failure)
             }
         }
     }
 
-    private suspend fun onOpened(document: LoadedDocument) {
+    /**
+     * Draws the first-page picture of a file that just opened. A file opened with a password gets
+     * none (its page would be readable on the home screen without the password). A PDF is drawn
+     * before the reader takes it, so its engine session cannot close underneath the drawing; the
+     * other kinds hold only parsed data and are drawn in the background, after the reader shows.
+     */
+    private suspend fun drawThumbnail(document: LoadedDocument, password: String?) {
+        when {
+            password != null -> withContext(io) { thumbnails.forget(document.uri) }
+            document.content is DocumentContent.Pdf -> withContext(io) { thumbnails.make(document) }
+            else -> viewModelScope.launch(io) { thumbnails.make(document) }
+        }
+    }
+
+    /**
+     * Redraws a file's picture after changes were saved into it. The file is read again from
+     * storage, so the picture shows the saved page in its own colours, not the reading colours.
+     * A password-protected file does not open without its password and keeps no picture.
+     */
+    fun refreshThumbnail(uri: String) {
+        if (recentsStore.files.value.none { it.uri == uri }) return
+        viewModelScope.launch(io) {
+            try {
+                val document = (loader.load(uri) as? LoadResult.Opened)?.document ?: return@launch
+                try {
+                    thumbnails.make(document)
+                } finally {
+                    document.close()
+                }
+            } catch (_: Exception) {
+                // The old picture stays until the next opening.
+            }
+        }
+    }
+
+    /**
+     * Opens several picked files at once, each as a tab. The first file that opens is shown at
+     * once; the others are read one after another behind it and join the tabs as they open, so
+     * memory holds one file being parsed at a time. At most [OpenFiles.MAX] are taken. The batch
+     * stops when the reader is closed or another file is asked for. What was left out or failed
+     * is reported in [MainUiState.openNotice]; when nothing opens, the first failure is reported
+     * as for a single file.
+     */
+    fun openAll(uris: List<String>) {
+        val distinct = uris.distinct()
+        val wanted = distinct.take(OpenFiles.MAX)
+        if (distinct.size <= 1) {
+            wanted.firstOrNull()?.let { open(it) }
+            return
+        }
+        val batch = wanted.first()
+        if (state.value.reader is ReaderState.Open) usage.readerClosed()
+        state.update { it.copy(reader = ReaderState.Opening(batch), failure = null, passwordFor = null, openNotice = null) }
+        viewModelScope.launch {
+            val loaded = ArrayList<LoadedDocument>()
+            val failures = ArrayList<Pair<String, OpenFailure>>()
+            for (uri in wanted) {
+                val first = loaded.isEmpty()
+                val already = opened.find(uri)
+                val document = if (already != null) {
+                    already
+                } else {
+                    val result = withContext(io) { loader.load(uri) }
+                    // Back was pressed, or another file was asked for: stop and drop what was read.
+                    val stillWanted = if (first) (state.value.reader as? ReaderState.Opening)?.uri == batch else isShowingOneOf(loaded)
+                    if (!stillWanted) {
+                        (result as? LoadResult.Opened)?.document?.close()
+                        if (first) return@launch else break
+                    }
+                    when (result) {
+                        is LoadResult.Opened -> result.document.also {
+                            withContext(io) { source.keepAccess(uri) }
+                            adoptDuplicate(it)
+                            drawThumbnail(it, password = null)
+                        }
+                        is LoadResult.Failed -> {
+                            failures += uri to result.failure
+                            null
+                        }
+                    }
+                } ?: continue
+                loaded += document
+                addToRecents(document)
+                if (first) {
+                    opened.show(document, keep = { it.hasUnsavedChanges }).forEach { it.close() }
+                    show(document)
+                } else {
+                    // Joins the tabs behind the file on screen without taking its place.
+                    opened.addBehind(document, keep = { it.hasUnsavedChanges }).forEach { it.close() }
+                    val reader = state.value.reader as? ReaderState.Open
+                    if (reader != null) state.update { it.copy(reader = ReaderState.Open(reader.document, reader.startPosition, tabs())) }
+                }
+            }
+            if (loaded.isEmpty()) {
+                val (uri, failure) = failures.firstOrNull() ?: return@launch showCurrentOrHome()
+                onFailed(uri, failure)
+                return@launch
+            }
+            // Put back in the order picked: the first picked file on top of the list.
+            loaded.asReversed().forEach { addToRecents(it) }
+            val skipped = distinct.size - wanted.size
+            if (skipped > 0 || failures.isNotEmpty()) {
+                state.update { it.copy(openNotice = OpenNotice(opened = loaded.size, picked = distinct.size, limit = OpenFiles.MAX, failed = failures.size)) }
+            }
+            // The first failure is explained as for a single file; a password failure asks for it.
+            failures.firstOrNull()?.let { (uri, failure) ->
+                state.update {
+                    if (failure is OpenFailure.NeedsPassword || failure is OpenFailure.WrongPassword) it.copy(passwordFor = uri, failure = failure) else it.copy(failure = failure)
+                }
+            }
+        }
+    }
+
+    /**
+     * When [document] is a file already in the list under another uri (see [FileIdentity]), with
+     * the same size, its entry, star, reading position, folder, tags and bookmarks move to the new
+     * uri, so it is not listed twice. An entry open as a tab is left alone.
+     */
+    private suspend fun adoptDuplicate(document: LoadedDocument) {
+        val candidates = uz.bellissimo.pdfcraft.domain.FileIdentity.candidates(recentsStore.files.value, document.uri, document.name, document.kind)
+            .filter { opened.find(it.uri) == null }
+        if (candidates.isEmpty()) return
+        val same = withContext(io) {
+            candidates.firstOrNull { entry ->
+                val size = try {
+                    source.describe(entry.uri).size
+                } catch (_: Exception) {
+                    null
+                }
+                size != null && size == document.sizeBytes
+            }
+        } ?: return
+        recentsStore.update { RecentFiles.movedTo(it, same.uri, document.uri) }
+        libraryStore.update { it.movedTo(same.uri, document.uri) }
+        bookmarksStore.moved(same.uri, document.uri)
+        withContext(io) { thumbnails.forget(same.uri) }
+    }
+
+    /** Whether the reader still shows one of [documents], so a batch that opened them may go on. */
+    private fun isShowingOneOf(documents: List<LoadedDocument>): Boolean {
+        val reader = state.value.reader as? ReaderState.Open ?: return false
+        return documents.any { it === reader.document }
+    }
+
+    /** Puts [document] at the top of the recent list. */
+    private fun addToRecents(document: LoadedDocument) {
+        val entry = RecentFile(document.uri, document.name, document.kind, length = document.content.length, openedAt = clock())
+        recentsStore.update { RecentFiles.opened(it, entry) }
+    }
+
+    /** The batch notice was shown. */
+    fun dismissOpenNotice() = state.update { it.copy(openNotice = null) }
+
+    private suspend fun onOpened(document: LoadedDocument, password: String? = null) {
         withContext(io) { source.keepAccess(document.uri) }
+        adoptDuplicate(document)
+        drawThumbnail(document, password)
         val entry = RecentFile(document.uri, document.name, document.kind, length = document.content.length, openedAt = clock())
         recentsStore.update { RecentFiles.opened(it, entry) }
         show(document)
@@ -231,6 +438,7 @@ class MainViewModel(
         document.close()
         if (viewing) {
             usage.readerClosed()
+            onSessionEnded()
             showCurrentOrHome()
         } else {
             state.update { it.copy(reader = ReaderState.Open(reader.document, reader.startPosition, tabs())) }
@@ -260,13 +468,15 @@ class MainViewModel(
         recentsStore.update { RecentFiles.removed(it, uri) }
         bookmarksStore.forget(uri)
         libraryStore.update { it.forgot(uri) }
+        thumbnails.forget(uri)
     }
 
-    override fun createFolder(name: String, color: Int, moveUri: String?) {
+    override fun createFolder(name: String, color: Int, moveUris: List<String>) {
         val id = newId()
+        val listed = recentsStore.files.value.map { it.uri }.toSet()
         libraryStore.update { before ->
             val made = before.withFolder(id, name, color)
-            if (moveUri != null && made !== before) made.moved(moveUri, id) else made
+            if (made === before) made else moveUris.filter { it in listed }.fold(made) { library, uri -> library.moved(uri, id) }
         }
     }
 
@@ -312,9 +522,14 @@ class MainViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
             MainViewModel(container.loader, container.source, container.recents, container.settings, container.bookmarks, container.library, container.readingLog, container.usage,
                 describeShared = { uri -> container.creator.candidate(uri).let { uz.bellissimo.pdfcraft.domain.SharedFile(it.item, it.accepted, it.picture) } },
+                thumbnails = container.thumbnails,
+                onSessionEnded = container.notion::sessionEnded,
             ) as T
     }
 }
+
+/** Larger files get their picture when they are next opened, not in the background. */
+const val THUMBNAIL_FILL_MAX_BYTES = 25L * 1024 * 1024
 
 /** Releases what the document holds (the engine session of a PDF). */
 fun LoadedDocument.close() {

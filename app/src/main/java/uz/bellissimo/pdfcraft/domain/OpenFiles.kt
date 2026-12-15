@@ -32,6 +32,23 @@ class OpenFiles<T>(private val uriOf: (T) -> String) {
         return dropped
     }
 
+    /**
+     * Adds [item] behind the one being viewed, as the most recently viewed of the rest, so the
+     * file on screen stays in front. Over [MAX], the same eviction as [show] applies.
+     */
+    fun addBehind(item: T, keep: (T) -> Boolean = { false }): List<T> {
+        if (items.isEmpty()) return show(item, keep)
+        items.removeAll { uriOf(it) == uriOf(item) }
+        items.add(if (items.isEmpty()) 0 else 1, item)
+        val dropped = ArrayList<T>()
+        while (items.size > MAX) {
+            val victim = items.drop(1).lastOrNull { !keep(it) && it !== item } ?: break
+            items.remove(victim)
+            dropped += victim
+        }
+        return dropped
+    }
+
     fun remove(uri: String): T? = find(uri)?.also { items.remove(it) }
 
     /** Empties the list and hands back what was in it. */

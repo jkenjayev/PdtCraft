@@ -1,5 +1,11 @@
 package uz.bellissimo.pdfcraft.ui.sheets
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,21 +45,21 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import uz.bellissimo.pdfcraft.BuildConfig
 import uz.bellissimo.pdfcraft.R
+import uz.bellissimo.pdfcraft.ui.components.ThemeGrid
+import uz.bellissimo.pdfcraft.ui.components.StatusChip
+import uz.bellissimo.pdfcraft.ui.components.Segmented
+import uz.bellissimo.pdfcraft.ui.components.SettingLink
+import uz.bellissimo.pdfcraft.ui.components.SettingRow
+import uz.bellissimo.pdfcraft.ui.components.SettingsCard
+import uz.bellissimo.pdfcraft.domain.AppMode
 import uz.bellissimo.pdfcraft.data.OpenFailure
 import uz.bellissimo.pdfcraft.domain.AppLanguage
 import uz.bellissimo.pdfcraft.domain.DarkPages
 import uz.bellissimo.pdfcraft.domain.Settings
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
-            content()
-        }
-    }
+private fun Sheet(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    uz.bellissimo.pdfcraft.ui.components.TintedSheet(onDismiss, title, icon = icon) { content() }
 }
 
 @Composable
@@ -71,42 +77,73 @@ private fun Choice(label: String, selected: Boolean, onSelect: () -> Unit) {
 fun SettingsSheet(
     settings: Settings,
     onSettings: ((Settings) -> Settings) -> Unit,
-    onLanguage: (() -> Unit)?,
-    onAbout: () -> Unit,
+    /** Null in the reader, where About is not offered. */
+    onAbout: (() -> Unit)?,
     onDismiss: () -> Unit,
+    /** Language changes restart the screen, so the reader leaves it out. */
+    showLanguage: Boolean = true,
+    /** Opens the Notion card; null where the app has no Notion link. */
+    onNotion: (() -> Unit)? = null,
+    notionConnected: Boolean = false,
 ) {
-    Sheet(stringResource(R.string.settings_title), onDismiss) {
-        if (onLanguage != null) {
-            Row(Modifier.fillMaxWidth().clickable(onClick = onLanguage).padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.settings_language), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                Text(languageName(settings.language), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    uz.bellissimo.pdfcraft.ui.components.TintedSheet(onDismiss, stringResource(R.string.settings_title), icon = Icons.Default.Settings, fullHeight = true) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp)) {
+            SettingsCard(stringResource(R.string.appearance_title)) {
+                SettingRow(stringResource(R.string.mode_title), stringResource(R.string.mode_hint), wide = true) {
+                    val modes = AppMode.entries
+                    Segmented(
+                        listOf(stringResource(R.string.mode_system), stringResource(R.string.mode_light), stringResource(R.string.mode_dark)),
+                        modes.indexOf(settings.appMode), onSelect = { i -> onSettings { it.copy(appMode = modes[i]) } },
+                    )
+                }
+                if (showLanguage) SettingRow(stringResource(R.string.settings_language), stringResource(R.string.language_shared_hint), wide = true) {
+                    val languages = AppLanguage.entries
+                    Segmented(
+                        languages.map { if (it == AppLanguage.SYSTEM) stringResource(R.string.mode_system) else languageName(it) }, languages.indexOf(settings.language),
+                        onSelect = { i -> onSettings { it.copy(language = languages[i]) } },
+                    )
+                }
+                SettingRow(stringResource(R.string.theme_title), stringResource(R.string.theme_hint), wide = true) {
+                    ThemeGrid(settings.appTheme) { theme -> onSettings { it.copy(appTheme = theme) } }
+                }
+            }
+            SettingsCard(stringResource(R.string.reading_title)) {
+                SettingRow(stringResource(R.string.settings_keep_awake), stringResource(R.string.settings_keep_awake_hint)) {
+                    Switch(checked = settings.keepScreenOn, onCheckedChange = { on -> onSettings { it.copy(keepScreenOn = on) } })
+                }
+                SettingRow(stringResource(R.string.settings_dark_pages), stringResource(R.string.dark_pages_hint)) {
+                    Switch(
+                        checked = settings.darkPages == DarkPages.ALWAYS,
+                        onCheckedChange = { on -> onSettings { it.copy(darkPages = if (on) DarkPages.ALWAYS else DarkPages.NEVER) } },
+                    )
+                }
+            }
+            if (onNotion != null || onAbout != null) SettingsCard(stringResource(R.string.more_title)) {
+                if (onNotion != null) {
+                    SettingLink(stringResource(R.string.notion_card_title), stringResource(R.string.notion_settings_hint), onNotion) {
+                        if (notionConnected) {
+                            StatusChip(stringResource(R.string.notion_connected), ConnectedSoft, ConnectedInk)
+                        } else {
+                            Text(stringResource(R.string.notion_set_up), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (onAbout != null) SettingLink(stringResource(R.string.settings_about), onClick = onAbout)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.settings_keep_awake), style = MaterialTheme.typography.bodyLarge)
-                Text(stringResource(R.string.settings_keep_awake_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = settings.keepScreenOn, onCheckedChange = { on -> onSettings { it.copy(keepScreenOn = on) } })
-        }
-        Text(stringResource(R.string.settings_dark_pages), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
-        Choice(stringResource(R.string.dark_auto), settings.darkPages == DarkPages.FOLLOW_PHONE) { onSettings { it.copy(darkPages = DarkPages.FOLLOW_PHONE) } }
-        Choice(stringResource(R.string.dark_off), settings.darkPages == DarkPages.NEVER) { onSettings { it.copy(darkPages = DarkPages.NEVER) } }
-        Choice(stringResource(R.string.dark_on), settings.darkPages == DarkPages.ALWAYS) { onSettings { it.copy(darkPages = DarkPages.ALWAYS) } }
-        Text(
-            stringResource(R.string.settings_about),
-            Modifier.fillMaxWidth().clickable(onClick = onAbout).padding(vertical = 14.dp),
-            style = MaterialTheme.typography.bodyLarge,
-        )
     }
 }
+
+/** The green of "Connected", on its soft band; same in every theme. */
+val ConnectedSoft = androidx.compose.ui.graphics.Color(0xFFE3F5E6)
+val ConnectedInk = androidx.compose.ui.graphics.Color(0xFF2E8B45)
 
 @Composable
 fun languageName(language: AppLanguage): String = language.nativeName ?: stringResource(R.string.language_system)
 
 @Composable
 fun LanguageSheet(current: AppLanguage, onSelect: (AppLanguage) -> Unit, onDismiss: () -> Unit) {
-    Sheet(stringResource(R.string.language_title), onDismiss) {
+    Sheet(stringResource(R.string.language_title), androidx.compose.material.icons.Icons.Default.Language, onDismiss) {
         Text(stringResource(R.string.language_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         AppLanguage.entries.forEach { language ->
@@ -125,7 +162,7 @@ fun AboutSheet(onDismiss: () -> Unit) {
             ""
         }
     }
-    Sheet(stringResource(R.string.about_title), onDismiss) {
+    Sheet(stringResource(R.string.about_title), androidx.compose.material.icons.Icons.Default.Info, onDismiss) {
         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
@@ -149,26 +186,25 @@ fun OpenFailureDialogs(failure: OpenFailure?, passwordFor: String?, onPassword: 
     if (passwordFor != null) {
         var password by rememberSaveable(passwordFor) { mutableStateOf("") }
         val name = failure?.name.orEmpty()
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.pw_title)) },
-            text = {
-                Column {
-                    Text(if (failure is OpenFailure.WrongPassword) stringResource(R.string.err_wrong_password, name) else stringResource(R.string.pw_body, name).trim())
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text(stringResource(R.string.password)) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                }
-            },
-            confirmButton = { TextButton(enabled = password.isNotEmpty(), onClick = { onPassword(passwordFor, password) }) { Text(stringResource(R.string.open)) } },
-            dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-        )
+        val wrong = failure is OpenFailure.WrongPassword
+        uz.bellissimo.pdfcraft.ui.components.TintedDialog(
+            stringResource(R.string.pw_title), onDismiss,
+            confirm = stringResource(R.string.open), onConfirm = { onPassword(passwordFor, password) },
+            dismiss = stringResource(R.string.cancel), icon = Icons.Default.Lock, confirmEnabled = password.isNotEmpty(),
+            tone = if (wrong) uz.bellissimo.pdfcraft.ui.components.Tone.DANGER else uz.bellissimo.pdfcraft.ui.components.Tone.PRIMARY,
+        ) {
+            Text(if (wrong) stringResource(R.string.err_wrong_password, name) else stringResource(R.string.pw_body, name).trim(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text(stringResource(R.string.password)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            )
+        }
         return
     }
 }

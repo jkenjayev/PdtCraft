@@ -1,5 +1,11 @@
 package uz.bellissimo.pdfcraft.ui.reader
 
+import androidx.compose.material.icons.filled.TextFields
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.BitmapFactory
@@ -89,6 +95,34 @@ internal fun decodeImage(bytes: ByteArray): ImageBitmap? = try {
     null
 }
 
+/** Width over height of an embedded picture, read from its header only (cheap), or null. */
+internal fun imageAspect(bytes: ByteArray): Float? = try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth.toFloat() / bounds.outHeight else null
+} catch (_: RuntimeException) {
+    null
+}
+
+/**
+ * An embedded picture decoded off the main thread when it scrolls into view. Its space is kept
+ * from the start (from the picture's own shape), so the text does not jump when it appears.
+ */
+@Composable
+internal fun LazyPicture(bytes: ByteArray, modifier: Modifier, placeholder: Color, missing: @Composable () -> Unit) {
+    val aspect = remember(bytes) { imageAspect(bytes) }
+    if (aspect == null) {
+        missing()
+        return
+    }
+    var bitmap by remember(bytes) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(bytes) { bitmap = withContext(Dispatchers.Default) { decodeImage(bytes) } }
+    val shape = RoundedCornerShape(12.dp)
+    Box(modifier.aspectRatio(aspect.coerceIn(0.1f, 10f)).clip(shape).background(placeholder)) {
+        bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+    }
+}
+
 /** What search found in one block: the ranges to mark, and which of them the reader stands on. */
 internal class BlockMarks(val ranges: List<IntRange>, val current: IntRange?)
 
@@ -158,8 +192,11 @@ fun ReflowReader(
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 
+    // Scrolling on through the text folds the title bar away; scrolling back brings it back.
+    var barHidden by remember { mutableStateOf(false) }
+    val hideOnScroll = rememberHideOnScroll(enabled = !searching) { barHidden = it }
     ReaderBackground(dark) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().nestedScroll(hideOnScroll)) {
             if (searching) {
                 SearchBar(
                     query, onQuery = { query = it }, caseSensitive = false, onCase = {},
@@ -170,17 +207,22 @@ fun ReflowReader(
                     onClose = { searching = false }, pdfOptions = false,
                 )
             } else {
-                ReaderTopBar(name, stringResource(R.string.percent_read, ReadingProgress.percent(current, count)), onBack, listOf(copyAll) + commonActions) {
-                    tabsChip()
-                    IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, stringResource(R.string.search)) }
-                    TextSizeButton { sizing = true }
+                CollapsingTopBar(!barHidden) {
+                    ReaderTopBar(name, stringResource(R.string.percent_read, ReadingProgress.percent(current, count)), onBack, listOf(copyAll) + commonActions) {
+                        tabsChip()
+                        IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, stringResource(R.string.search)) }
+                        TextSizeButton { sizing = true }
+                    }
                 }
             }
             if (document.blocks.isEmpty()) {
                 Text(stringResource(R.string.reader_empty), Modifier.padding(24.dp), color = ink)
             }
-            LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
-                itemsIndexed(document.blocks) { index, block -> BlockView(block, textScale, ink, marksByBlock[index]) }
+            Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+                LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), modifier = Modifier.fillMaxSize()) {
+                    itemsIndexed(document.blocks) { index, block -> BlockView(block, textScale, ink, marksByBlock[index]) }
+                }
+                ReaderScrollbar(listState)
             }
         }
     }
@@ -197,9 +239,8 @@ internal fun TextSizeButton(onClick: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TextSizeSheet(textScale: Float, onTextScale: (Float) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
-            Text(stringResource(R.string.text_size), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    uz.bellissimo.pdfcraft.ui.components.TintedSheet(onDismiss, stringResource(R.string.text_size), icon = Icons.Default.TextFields) {
+        Column(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("A", fontSize = 14.sp)
                 Slider(textScale, onValueChange = onTextScale, valueRange = Settings.MIN_TEXT_SCALE..Settings.MAX_TEXT_SCALE, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
@@ -236,10 +277,7 @@ private fun BlockView(block: Block, scale: Float, ink: Color, marks: BlockMarks?
             color = ink, fontSize = body * 0.9f, fontFamily = FontFamily.Monospace,
         )
         is Block.Image -> {
-            val bitmap = remember(block) { decodeImage(block.bytes) }
-            if (bitmap != null) {
-                Image(bitmap, null, gap.fillMaxWidth().clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth)
-            } else {
+            LazyPicture(block.bytes, gap.fillMaxWidth(), ink.copy(alpha = 0.06f)) {
                 Text(stringResource(R.string.reader_image), gap, color = ink.copy(alpha = 0.6f), fontSize = body)
             }
         }

@@ -1,5 +1,7 @@
 package uz.bellissimo.pdfcraft.ui.home
 
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -116,16 +118,14 @@ private fun amountText(measure: GoalMeasure, value: Int, inSeconds: Boolean): St
 /** The "Reading goals" sheet: today, all time, the last seven days and the user's goals. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GoalsSheet(log: ReadingLog, today: Long, recents: List<RecentFile>, onAdd: (GoalDraft) -> Unit, onDelete: (String) -> Unit, onDismiss: () -> Unit) {
+fun GoalsSheet(log: ReadingLog, today: Long, recents: List<RecentFile>, onAdd: (GoalDraft) -> Unit, onDelete: (String) -> Unit, onNotion: (() -> Unit)? = null, onDismiss: () -> Unit) {
     var adding by remember { mutableStateOf(false) }
     if (adding) {
         NewGoalSheet(recents, onSave = { adding = false; onAdd(it) }, onDismiss = { adding = false })
         return
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
-            Text(stringResource(R.string.goals_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(16.dp))
+    uz.bellissimo.pdfcraft.ui.components.TintedSheet(onDismiss, stringResource(R.string.goals_title), icon = Icons.Default.Flag, fullHeight = true) {
+        Column(Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 TodayCard(log, today)
                 Label(stringResource(R.string.goals_total))
@@ -146,6 +146,12 @@ fun GoalsSheet(log: ReadingLog, today: Long, recents: List<RecentFile>, onAdd: (
             Button(onClick = { adding = true }, Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Add, null)
                 Text(stringResource(R.string.goals_set), Modifier.padding(start = 8.dp))
+            }
+            if (onNotion != null) {
+                androidx.compose.material3.OutlinedButton(onClick = onNotion, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Icon(Icons.Default.Sync, null)
+                    Text(stringResource(R.string.notion_open), Modifier.padding(start = 8.dp))
+                }
             }
         }
     }
@@ -177,7 +183,7 @@ private fun TodayCard(log: ReadingLog, today: Long) {
     val use = log.day(today)
     val goalsShare = log.goalsShare(today)
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Brush.linearGradient(listOf(PdfCraftColors.Primary, Violet))).padding(20.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, Violet))).padding(20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Without goals the ring fills towards the default page goal.
@@ -212,7 +218,7 @@ private fun Stat(value: String, label: String, valueColor: Color) {
 private fun Totals(log: ReadingLog) {
     val total = log.total
     Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Total(total.pages.toString(), stringResource(R.string.goals_pages), PdfCraftColors.Primary)
+        Total(total.pages.toString(), stringResource(R.string.goals_pages), MaterialTheme.colorScheme.primary)
         Total(minutesText(Minutes.ofSeconds(total.readingSec)), stringResource(R.string.goals_reading), Orange)
         Total(minutesText(Minutes.ofSeconds(total.appSec)), stringResource(R.string.goals_app), Teal)
         Total(log.bestDay.toString(), stringResource(R.string.goals_best), Pink)
@@ -306,12 +312,13 @@ private fun GoalRow(progress: GoalProgress, onDelete: () -> Unit) {
         }
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(
-                if (goal.kind == GoalKind.FILE) goal.fileName ?: kindName(goal.kind) else kindName(goal.kind),
+                goal.title ?: if (goal.kind == GoalKind.FILE) goal.fileName ?: kindName(goal.kind) else kindName(goal.kind),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             val amount = stringResource(R.string.goal_progress, amountText(goal.measure, progress.value, inSeconds = true), amountText(goal.measure, goal.target, inSeconds = false))
             val period = stringResource(if (goal.period == GoalPeriod.DAILY) R.string.goals_daily else R.string.goals_weekly)
-            Text("$amount · $period", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val source = if (goal.notionId != null) " · Notion" else ""
+            Text("$amount · $period$source", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(6.dp))
             Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(color.copy(alpha = 0.2f))) {
                 Box(Modifier.fillMaxWidth(progress.share).fillMaxHeight().clip(CircleShape).background(color))
@@ -326,10 +333,8 @@ private fun GoalRow(progress: GoalProgress, onDelete: () -> Unit) {
 private fun NewGoalSheet(recents: List<RecentFile>, onSave: (GoalDraft) -> Unit, onDismiss: () -> Unit) {
     var draft by remember { mutableStateOf(GoalDraft()) }
     val color = kindColor(draft.kind)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
-            Text(stringResource(R.string.goal_new), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(16.dp))
+    uz.bellissimo.pdfcraft.ui.components.TintedSheet(onDismiss, stringResource(R.string.goal_new), icon = Icons.Default.Add, fullHeight = true) {
+        Column(Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GoalKind.entries.forEach { kind -> KindTile(kind, draft.kind == kind, Modifier.weight(1f)) { draft = draft.copy(kind = kind) } }

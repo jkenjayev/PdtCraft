@@ -1,5 +1,13 @@
 package uz.bellissimo.pdfcraft.ui.reader
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.combinedClickable
+import uz.bellissimo.pdfcraft.ui.components.solid
+import uz.bellissimo.pdfcraft.ui.components.ink
+import uz.bellissimo.pdfcraft.ui.components.band
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.sp
@@ -136,15 +144,14 @@ fun EditTopBar(
     title: String, progress: String, canUndo: Boolean, canRedo: Boolean, onBack: () -> Unit, onUndo: () -> Unit, onRedo: () -> Unit, onDone: () -> Unit,
     dirty: Boolean = false, onSave: () -> Unit = {},
 ) {
-    Surface(shadowElevation = 4.dp, shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)) {
+    Surface(shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
-            Text(if (dirty) "• $title" else title, Modifier.weight(1f).padding(start = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                progress,
-                Modifier.padding(horizontal = 8.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 10.dp, vertical = 4.dp),
-                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1,
-            )
+            // Name over progress, so the name keeps its room when Save appears beside Undo and Redo.
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text(if (dirty) "• $title" else title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(progress, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
             if (dirty) IconButton(onClick = onSave) { Icon(Icons.Default.Save, stringResource(R.string.m_save), tint = MaterialTheme.colorScheme.primary) }
             IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.undo)) }
             IconButton(onClick = onRedo, enabled = canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, stringResource(R.string.redo)) }
@@ -153,26 +160,33 @@ fun EditTopBar(
     }
 }
 
-/** The card at the bottom while editing: the tool in use, its hint, its colour and the Tools button. */
+/**
+ * The slim bar at the bottom while editing: the tool in use with a one-line hint, its colour,
+ * and the Tools button. Tapping anywhere on it opens Tools.
+ */
 @Composable
 fun EditToolCard(tool: EditTool, color: Int, onTools: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-        Row(Modifier.navigationBarsPadding().padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-                Icon(tool.icon, null, tint = Color.White)
+    val tools = stringResource(R.string.tools)
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
+        Row(
+            Modifier.navigationBarsPadding().clickable(onClickLabel = tools, onClick = onTools).padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+                Icon(tool.icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onPrimary)
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(tool.label(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text(tool.hint(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(letterSpacing = 0.sp))
+                Text(tool.label(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                Text(
+                    tool.hint(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall.copy(letterSpacing = 0.sp),
+                )
             }
-            ColorDot(color, selected = false, size = 32, label = stringResource(R.string.colour), onClick = onTools)
-            Spacer(Modifier.width(12.dp))
-            Row(
-                Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)).clickable(onClick = onTools).padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Default.GridView, null, Modifier.size(20.dp))
-                Text(stringResource(R.string.tools), Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            ColorDot(color, selected = false, size = 24, label = stringResource(R.string.colour), onClick = onTools)
+            IconButton(onClick = onTools, Modifier.padding(start = 4.dp)) {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.GridView, tools, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
             }
         }
     }
@@ -199,7 +213,7 @@ internal fun ColorRow(selected: Int, size: Int, onPick: (Int) -> Unit) {
 fun ToolsSheet(
     tool: EditTool, color: Int, pen: PenWidth, hasSignature: Boolean, hasForm: Boolean, onTool: (EditTool) -> Unit, onColor: (Int) -> Unit, onPen: (PenWidth) -> Unit,
     onRedrawSignature: () -> Unit, onDismiss: () -> Unit) {
-    ToolSheet(onDismiss, stringResource(R.string.tools), tool.hint()) {
+    ToolSheet(onDismiss, stringResource(R.string.tools), tool.hint(), icon = Icons.Default.Edit) {
         EditTool.entries.filter { it != EditTool.FORM || hasForm }.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp)) {
                 row.forEach { item ->
@@ -238,22 +252,26 @@ fun ToolsSheet(
     }
 }
 
-/** The card shown over the page while text is selected in Markup. */
+/**
+ * The compact card over the page while text is selected: colours and close on top, then the
+ * actions as icons (long-press names one). The selection itself is marked on the page.
+ */
 @Composable
 fun SelectionCard(
     text: String, color: Int, onColor: (Int) -> Unit, onHighlight: () -> Unit, onUnderline: () -> Unit, onStrike: () -> Unit,
     onCopy: () -> Unit, onSelectLine: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier,
 ) {
-    Surface(modifier.fillMaxWidth().padding(horizontal = 12.dp), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.primaryContainer, shadowElevation = 6.dp) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Surface(
+        modifier.fillMaxWidth().padding(horizontal = 12.dp).semantics { contentDescription = text.take(80) },
+        shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp,
+    ) {
+        Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(3.dp, 20.dp).background(MaterialTheme.colorScheme.primary))
-                Text(text, Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                IconButton(onClick = onCancel) { Icon(Icons.Default.Close, stringResource(R.string.cancel)) }
+                Box(Modifier.weight(1f)) { ColorRow(color, 20, onColor) }
+                IconButton(onClick = onCancel) { Icon(Icons.Default.Close, stringResource(R.string.cancel), Modifier.size(20.dp)) }
             }
-            Box(Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp)) { ColorRow(color, 22, onColor) }
-            Row(Modifier.fillMaxWidth()) {
-                SelectionAction(Icons.Default.BorderColor, stringResource(R.string.highlight), onHighlight)
+            Row(Modifier.fillMaxWidth().padding(end = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                SelectionAction(Icons.Default.BorderColor, stringResource(R.string.highlight), onHighlight, tint = rgbColor(color).takeIf { color != uz.bellissimo.pdfcraft.domain.ToolPalette.YELLOW })
                 SelectionAction(Icons.Default.FormatUnderlined, stringResource(R.string.underline), onUnderline)
                 SelectionAction(Icons.Default.FormatStrikethrough, stringResource(R.string.strike), onStrike)
                 SelectionAction(Icons.Default.ContentCopy, stringResource(R.string.copy), onCopy)
@@ -263,31 +281,36 @@ fun SelectionCard(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.SelectionAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(onClickLabel = label, onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-        }
-        Text(label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
+private fun SelectionAction(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color? = null) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+            .combinedClickable(
+                onClickLabel = label, role = androidx.compose.ui.semantics.Role.Button,
+                onLongClick = { android.widget.Toast.makeText(context, label, android.widget.Toast.LENGTH_SHORT).show() }, onClick = onClick,
+            ).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, Modifier.size(22.dp), tint = tint ?: MaterialTheme.colorScheme.primary) }
 }
 
 /** "New note" and "Add text": one field, Cancel and the confirming button. */
 @Composable
-fun TextEntrySheet(title: String, placeholder: String, confirm: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit, initial: String = "", allowEmpty: Boolean = false) {
+fun TextEntrySheet(
+    title: String, placeholder: String, confirm: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit, initial: String = "", allowEmpty: Boolean = false,
+    icon: ImageVector? = null, tone: uz.bellissimo.pdfcraft.ui.components.Tone = uz.bellissimo.pdfcraft.ui.components.Tone.PRIMARY,
+) {
     // Starts with the cursor after what is already there, so typing adds to it.
     var field by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
     val text = field.text
-    ToolSheet(onDismiss, title) {
+    ToolSheet(onDismiss, title, icon = icon, tone = tone) {
         OutlinedTextField(
             value = field, onValueChange = { field = if (it.text.length > MAX_ENTRY_CHARS) it.copy(text = it.text.take(MAX_ENTRY_CHARS)) else it }, modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
-            placeholder = { Text(placeholder) }, maxLines = 6,
+            placeholder = { Text(placeholder) }, maxLines = 6, shape = RoundedCornerShape(16.dp),
         )
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(onClick = onDismiss, Modifier.weight(1f)) { Text(stringResource(R.string.cancel)) }
-            Button(onClick = { onConfirm(text.trim()) }, Modifier.weight(1f), enabled = allowEmpty || text.isNotBlank()) { Text(confirm) }
-        }
+        Spacer(Modifier.height(16.dp))
+        uz.bellissimo.pdfcraft.ui.components.TintedButtons(stringResource(R.string.cancel), onDismiss, confirm, { onConfirm(text.trim()) }, tone, confirmEnabled = allowEmpty || text.isNotBlank())
     }
 }
 
@@ -331,14 +354,17 @@ private fun PenWidth.dotSize(): Int = when (this) {
 @Composable
 fun NoteSheet(comment: Comment, onCopy: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
     val where = stringResource(R.string.page_n, comment.page + 1) + if (comment.author.isBlank()) "" else " · ${comment.author}"
-    ToolSheet(onDismiss, CommentKind.of(comment.kind).label(), where) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)).heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
-            Text(comment.text.ifBlank { stringResource(R.string.no_comment_text) }, style = MaterialTheme.typography.bodyLarge)
+    ToolSheet(onDismiss, CommentKind.of(comment.kind).label(), where, icon = Icons.Default.EditNote, tone = uz.bellissimo.pdfcraft.ui.components.Tone.NOTE) {
+        val note = uz.bellissimo.pdfcraft.ui.components.Tone.NOTE
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(note.band.copy(alpha = 0.45f)).heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Text(comment.text.ifBlank { stringResource(R.string.no_comment_text) }, color = note.ink, style = MaterialTheme.typography.bodyLarge)
         }
         Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onCopy, Modifier.weight(1f)) { Text(stringResource(R.string.copy), fontWeight = FontWeight.Bold) }
-            OutlinedButton(onClick = onEdit, Modifier.weight(1f)) { Text(stringResource(R.string.edit), fontWeight = FontWeight.Bold) }
-            OutlinedButton(onClick = onDelete, Modifier.weight(1f)) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) }
+            val line = androidx.compose.foundation.BorderStroke(1.dp, uz.bellissimo.pdfcraft.ui.components.TintedLine)
+            val shape = RoundedCornerShape(14.dp)
+            OutlinedButton(onClick = onCopy, Modifier.weight(1f), shape = shape, border = line) { Text(stringResource(R.string.copy), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) }
+            OutlinedButton(onClick = onEdit, Modifier.weight(1f), shape = shape, border = line) { Text(stringResource(R.string.edit), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) }
+            OutlinedButton(onClick = onDelete, Modifier.weight(1f), shape = shape, border = line) { Text(stringResource(R.string.delete), color = uz.bellissimo.pdfcraft.ui.components.Tone.DANGER.solid, fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -346,7 +372,7 @@ fun NoteSheet(comment: Comment, onCopy: () -> Unit, onEdit: () -> Unit, onDelete
 /** A drop-down form field: its choices, the current one marked. Choosing one fills the field. */
 @Composable
 fun ChoiceSheet(title: String, options: List<uz.bellissimo.pdfcraft.engine.FormOption>, chosen: String, onChoose: (String) -> Unit, onDismiss: () -> Unit) {
-    ToolSheet(onDismiss, title) {
+    ToolSheet(onDismiss, title, icon = Icons.Default.Checklist) {
         options.forEach { option ->
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onChoose(option.value) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.RadioButton(selected = option.value == chosen, onClick = { onChoose(option.value) })
@@ -372,34 +398,44 @@ internal fun DrawScope.drawStrokes(strokes: List<List<StrokePoint>>, color: Colo
     }
 }
 
-/** "Draw your signature": a white pad, Clear, Cancel and Use. */
+/** "Draw your signature": the tinted header, a white pad, Clear, then Cancel and Use. */
 @Composable
 fun SignatureDialog(onUse: (Signature) -> Unit, onDismiss: () -> Unit) {
     val strokes = remember { mutableStateListOf<List<StrokePoint>>() }
     var live by remember { mutableStateOf<List<StrokePoint>>(emptyList()) }
     val drawn = strokes.isNotEmpty()
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            Column(Modifier.padding(24.dp)) {
-                Text(stringResource(R.string.sig_title), style = MaterialTheme.typography.headlineSmall)
-                Spacer(Modifier.height(16.dp))
-                Canvas(
-                    Modifier.fillMaxWidth().aspectRatio(1.7f).clip(RoundedCornerShape(8.dp)).background(Color.White)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { live = listOf(StrokePoint(it.x, it.y)) },
-                                onDrag = { change, _ -> change.consume(); live = live + StrokePoint(change.position.x, change.position.y) },
-                                onDragEnd = { if (live.size > 1) strokes += live; live = emptyList() },
-                                onDragCancel = { live = emptyList() },
-                            )
-                        },
-                ) { drawStrokes(strokes + listOf(live), Color.Black, 3.dp.toPx()) }
-                Text(stringResource(R.string.sig_note), Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { strokes.clear() }, enabled = drawn) { Text(stringResource(R.string.clear)) }
-                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-                    TextButton(onClick = { Signature.of(strokes.toList())?.let(onUse) }, enabled = drawn) { Text(stringResource(R.string.use)) }
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
+            Column {
+                uz.bellissimo.pdfcraft.ui.components.TintedHeader(stringResource(R.string.sig_title), icon = SignIcon)
+                Column(Modifier.padding(horizontal = 20.dp).padding(top = 16.dp, bottom = 18.dp)) {
+                    val pad = RoundedCornerShape(16.dp)
+                    val line = uz.bellissimo.pdfcraft.ui.components.TintedLine
+                    Box {
+                        Canvas(
+                            Modifier.fillMaxWidth().aspectRatio(1.7f).clip(pad).background(Color.White)
+                                .border(1.dp, uz.bellissimo.pdfcraft.ui.components.TintedLine, pad)
+                                .pointerInput(Unit) {
+                                    detectDragGestures(
+                                        onDragStart = { live = listOf(StrokePoint(it.x, it.y)) },
+                                        onDrag = { change, _ -> change.consume(); live = live + StrokePoint(change.position.x, change.position.y) },
+                                        onDragEnd = { if (live.size > 1) strokes += live; live = emptyList() },
+                                        onDragCancel = { live = emptyList() },
+                                    )
+                                },
+                        ) {
+                            // A signing line near the bottom, as on paper.
+                            val y = size.height * 0.78f
+                            drawLine(line, Offset(size.width * 0.08f, y), Offset(size.width * 0.92f, y), 1.dp.toPx())
+                            drawStrokes(strokes + listOf(live), Color.Black, 3.dp.toPx())
+                        }
+                        TextButton(onClick = { strokes.clear() }, Modifier.align(Alignment.TopEnd), enabled = drawn) { Text(stringResource(R.string.clear)) }
+                    }
+                    Text(stringResource(R.string.sig_note), Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(16.dp))
+                    uz.bellissimo.pdfcraft.ui.components.TintedButtons(
+                        stringResource(R.string.cancel), onDismiss, stringResource(R.string.use), { Signature.of(strokes.toList())?.let(onUse) }, confirmEnabled = drawn,
+                    )
                 }
             }
         }
@@ -424,23 +460,22 @@ internal fun CommentKind.label(): String = stringResource(
 /** "Comments": every note and mark in the document; a tap goes to its page, the bin deletes it. */
 @Composable
 fun CommentsSheet(comments: List<Comment>, onOpen: (Comment) -> Unit, onDelete: (Comment) -> Unit, onDismiss: () -> Unit) {
-    ToolSheet(onDismiss, stringResource(R.string.m_comments), stringResource(R.string.n_in_doc, comments.size)) {
+    ToolSheet(onDismiss, stringResource(R.string.m_comments), stringResource(R.string.n_in_doc, comments.size), icon = Icons.Default.ChatBubbleOutline, tone = uz.bellissimo.pdfcraft.ui.components.Tone.NOTE) {
         LazyColumn(Modifier.heightIn(max = 480.dp)) {
             if (comments.isEmpty()) item { Text(stringResource(R.string.comments_empty), Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(comments) { comment ->
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        .clickable { onOpen(comment) }.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
+                val note = uz.bellissimo.pdfcraft.ui.components.Tone.NOTE
+                val card = RoundedCornerShape(16.dp)
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(card).border(1.dp, uz.bellissimo.pdfcraft.ui.components.TintedLine.copy(alpha = 0.7f), card).clickable { onOpen(comment) }) {
+                    Row(Modifier.fillMaxWidth().background(note.band).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.EditNote, null, Modifier.size(18.dp), tint = note.ink)
                         Text(
                             "${CommentKind.of(comment.kind).label()} · ${stringResource(R.string.page_n, comment.page + 1)}",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
+                            Modifier.weight(1f).padding(start = 8.dp), color = note.ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
                         )
-                        Text(comment.text.ifBlank { stringResource(R.string.no_comment_text) }, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = { onDelete(comment) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete), tint = note.ink) }
                     }
-                    IconButton(onClick = { onDelete(comment) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
+                    Text(comment.text.ifBlank { stringResource(R.string.no_comment_text) }, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

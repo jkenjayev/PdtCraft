@@ -43,6 +43,7 @@ class AppContainer(context: Context) {
     val signatures: SignatureStore = PrefsSignatureStore(context.getSharedPreferences("signature", Context.MODE_PRIVATE))
     val readingLog: uz.bellissimo.pdfcraft.data.ReadingLogStore =
         uz.bellissimo.pdfcraft.data.PrefsReadingLogStore(context.getSharedPreferences("reading_log", Context.MODE_PRIVATE))
+    val notion = notionSync(context, readingLog, settings)
     val usage = uz.bellissimo.pdfcraft.domain.UsageTracker(
         record = readingLog::update,
         nowMs = System::currentTimeMillis,
@@ -61,8 +62,30 @@ class AppContainer(context: Context) {
     val loader = DocumentLoader(source, engine, reflowParsers, workbookParsers)
     val printer: PdfPrinter = AndroidPdfPrinter()
     val creator = PdfCreator(source, engine, printer, reflowParsers, workbookParsers)
+    val thumbnails: uz.bellissimo.pdfcraft.data.Thumbnails = uz.bellissimo.pdfcraft.data.FileThumbnails(
+        java.io.File(context.filesDir, "thumbnails"),
+        uz.bellissimo.pdfcraft.data.AndroidThumbnailRenderer(),
+        knownUris = { recents.files.value.map { it.uri } },
+    )
 }
+
+/** Notion goals and tracking; runs its calls on a background scope that lives as long as the app. */
+internal fun notionSync(context: Context, readingLog: uz.bellissimo.pdfcraft.data.ReadingLogStore, settings: SettingsStore) = uz.bellissimo.pdfcraft.data.notion.NotionSync(
+    prefs = context.getSharedPreferences("notion", Context.MODE_PRIVATE),
+    keys = uz.bellissimo.pdfcraft.data.notion.SecretStore(context.getSharedPreferences("notion_key", Context.MODE_PRIVATE)),
+    readingLog = readingLog,
+    settings = settings,
+    scheduler = uz.bellissimo.pdfcraft.data.notion.JobNotionScheduler(context),
+    scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO),
+    today = { java.time.LocalDate.now().toEpochDay() },
+)
 
 class PdfCraftApp : Application() {
     val container: AppContainer by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Plans (or keeps) the background Notion check the user chose.
+        container.notion.restoreSchedule()
+    }
 }

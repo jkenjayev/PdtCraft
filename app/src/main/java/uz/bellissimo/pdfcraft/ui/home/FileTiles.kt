@@ -1,5 +1,11 @@
 package uz.bellissimo.pdfcraft.ui.home
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,7 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -37,6 +42,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +58,9 @@ import uz.bellissimo.pdfcraft.domain.Folder
 import uz.bellissimo.pdfcraft.domain.RecentFile
 import uz.bellissimo.pdfcraft.domain.Tag
 import uz.bellissimo.pdfcraft.ui.theme.PdfCraftColors
+
+/** Width over height of the page of a home tile; first-page pictures are drawn in this shape. */
+internal const val TILE_PAGE_ASPECT = uz.bellissimo.pdfcraft.data.AndroidThumbnailRenderer.TILE_ASPECT
 
 internal fun labelColor(rgb: Int): Color = Color(0xFF000000 or (rgb.toLong() and 0xFFFFFF))
 
@@ -113,12 +122,22 @@ internal fun PageBox(tint: Color, fold: Dp, corner: Dp, modifier: Modifier = Mod
     )
 }
 
-/** A small page with the file type on it: the list icon and the picture carried while dragging. */
+/** The file's first page, filling the box from the top, when a picture of it exists. */
 @Composable
-internal fun MiniPage(kind: FileKind, modifier: Modifier = Modifier, text: TextUnit = 8.sp) {
-    val (tint, ink) = badgeColors(kind)
+private fun BoxScope.firstPage(uri: String): Boolean {
+    val picture = rememberThumbnail(uri) ?: return false
+    Image(picture, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+    return true
+}
+
+/** The list icon: the first page in a small folded sheet, or the type badge while there is no picture. */
+@Composable
+internal fun FileIcon(file: RecentFile, modifier: Modifier = Modifier) {
+    val (tint, ink) = badgeColors(file.kind)
     PageBox(tint, fold = 9.dp, corner = 4.dp, modifier) {
-        Text(kind.badge, Modifier.align(Alignment.Center).padding(top = 6.dp), color = ink, fontWeight = FontWeight.Bold, fontSize = text, maxLines = 1)
+        if (!firstPage(file.uri)) {
+            Text(file.kind.badge, Modifier.align(Alignment.Center).padding(top = 6.dp), color = ink, fontWeight = FontWeight.Bold, fontSize = 8.sp, maxLines = 1)
+        }
     }
 }
 
@@ -129,47 +148,105 @@ private fun TagDots(tags: List<Tag>, modifier: Modifier = Modifier) {
     }
 }
 
-/** A file in the icons view: the page with its type in large letters, progress at its foot, name and tag dots underneath. */
+/** Height of the name row under every tile, so file and folder tiles line up row by row. */
+private val TILE_TITLE_HEIGHT = 30.dp
+
+/**
+ * The name row under a file or folder tile: the name on one line, cut with "…", and [trailing]
+ * (tag dots or the file count) at the end. Same height for files and folders.
+ */
 @Composable
-internal fun FileTile(file: RecentFile, tags: List<Tag>, modifier: Modifier = Modifier) {
-    val (tint, ink) = badgeColors(file.kind)
-    Column(modifier) {
-        PageBox(tint, fold = 26.dp, corner = 14.dp, Modifier.fillMaxWidth().aspectRatio(0.78f)) {
-            Text(file.kind.badge, Modifier.align(Alignment.Center), color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
-            Column(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC303134), Color(0xFF303134)))).padding(start = 8.dp, end = 8.dp, top = 28.dp, bottom = 8.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.percent_read, file.percentRead), Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-                    if (file.starred) Icon(Icons.Default.Star, null, Modifier.size(16.dp), tint = PdfCraftColors.Star)
-                }
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { file.percentRead / 100f },
-                    Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                    trackColor = Color(0x40FFFFFF),
-                    drawStopIndicator = {},
-                )
-            }
-        }
-        Text(file.name, Modifier.padding(start = 2.dp, end = 2.dp, top = 6.dp), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-        TagDots(tags, Modifier.padding(start = 2.dp, top = 4.dp, bottom = 6.dp).height(9.dp))
+private fun TileTitle(name: String, bold: Boolean, trailing: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 6.dp, bottom = 8.dp).height(TILE_TITLE_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            name, Modifier.weight(1f).padding(end = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyLarge, fontWeight = if (bold) FontWeight.Bold else null,
+        )
+        trailing()
     }
 }
 
-/** The stack of pages inside a folder picture: the kinds of its first files. */
+/**
+ * A file in the icons view: its first page (or its type in large letters while there is no
+ * picture) with reading progress on a small chip at its foot, then the name with its tag dots at
+ * the end. [hovered] marks it as the file a dragged file will be stacked with into a new folder.
+ */
+@Composable
+internal fun FileTile(file: RecentFile, tags: List<Tag>, modifier: Modifier = Modifier, hovered: Boolean = false) {
+    val (tint, ink) = badgeColors(file.kind)
+    Column(modifier) {
+        val page = Modifier.fillMaxWidth().aspectRatio(TILE_PAGE_ASPECT)
+        PageBox(tint, fold = 26.dp, corner = 14.dp, if (hovered) page.border(3.dp, MaterialTheme.colorScheme.primary, PageShape(26.dp, 14.dp)) else page) {
+            if (!firstPage(file.uri)) Text(file.kind.badge, Modifier.align(Alignment.Center), color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+            ProgressRing(file.percentRead, Modifier.align(Alignment.BottomEnd).padding(7.dp))
+        }
+        TileTitle(file.name, bold = false) {
+            if (file.starred) Icon(Icons.Default.Star, null, Modifier.padding(end = 4.dp).size(14.dp), tint = PdfCraftColors.Star)
+            TagDots(tags)
+        }
+    }
+}
+
+/**
+ * Reading progress as a small white disc in the page's corner: a ring in the app's colour fills
+ * clockwise from the top, with the percent number inside. Readable over light and dark pages.
+ * Screen readers hear "N% read".
+ */
+@Composable
+private fun ProgressRing(percent: Int, modifier: Modifier = Modifier) {
+    val fraction = (percent / 100f).coerceIn(0f, 1f)
+    val fill = MaterialTheme.colorScheme.primary
+    val track = fill.copy(alpha = 0.18f)
+    val spoken = stringResource(R.string.percent_read, percent)
+    Box(
+        modifier.size(RING_SIZE).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
+            .semantics { contentDescription = spoken }
+            .drawWithContent {
+                val stroke = RING_STROKE.toPx()
+                val inset = stroke / 2f + RING_GAP.toPx()
+                val arc = Size(size.width - inset * 2f, size.height - inset * 2f)
+                val at = androidx.compose.ui.geometry.Offset(inset, inset)
+                drawArc(track, 0f, 360f, false, at, arc, style = Stroke(stroke))
+                if (fraction > 0f) drawArc(fill, -90f, 360f * fraction, false, at, arc, style = Stroke(stroke, cap = StrokeCap.Round))
+                drawContent()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(percent.toString(), color = fill, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+    }
+}
+
+private val RING_SIZE = 32.dp
+private val RING_STROKE = 3.dp
+private val RING_GAP = 2.dp
+
+/** One file's sheet inside a folder picture: its first page, or its type while there is no picture. */
+@Composable
+private fun StackSheet(file: RecentFile, text: TextUnit, modifier: Modifier) {
+    val (tint, ink) = badgeColors(file.kind)
+    val shape = RoundedCornerShape(5.dp)
+    Box(modifier.clip(shape).background(tint).border(0.5.dp, Color(0x33000000), shape), contentAlignment = Alignment.Center) {
+        if (!firstPage(file.uri)) Text(file.kind.badge, color = ink, fontWeight = FontWeight.Bold, fontSize = text, maxLines = 1)
+    }
+}
+
+/**
+ * The stack of pages inside a folder picture: one sheet per file, up to three, each showing its
+ * own first page. The back sheets are turned a little so only their edges show behind the front;
+ * a folder with one file shows a single page.
+ */
 @Composable
 private fun BoxScope.FolderPages(files: List<RecentFile>, text: TextUnit) {
     val front = files.firstOrNull() ?: return
-    val behind = files.getOrNull(1)?.kind ?: front.kind
-    val sheet = Modifier.align(Alignment.Center).fillMaxWidth(0.6f).fillMaxHeight(0.64f)
-    Box(sheet.rotate(-7f).clip(RoundedCornerShape(6.dp)).background(badgeColors(behind).first).border(0.5.dp, Color(0x22000000), RoundedCornerShape(6.dp)))
-    Box(sheet.rotate(4f).clip(RoundedCornerShape(6.dp)).background(badgeColors(behind).first).border(0.5.dp, Color(0x22000000), RoundedCornerShape(6.dp)))
-    val (tint, ink) = badgeColors(front.kind)
-    Box(sheet.clip(RoundedCornerShape(6.dp)).background(tint).border(0.5.dp, Color(0x22000000), RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-        Text(front.kind.badge, color = ink, fontWeight = FontWeight.Bold, fontSize = text, maxLines = 1)
+    // Back sheets peek out only slightly, like a neat pile of papers.
+    val sheet = Modifier.align(Alignment.Center).fillMaxWidth(0.6f).fillMaxHeight(0.66f)
+    files.getOrNull(2)?.let {
+        StackSheet(it, text, sheet.graphicsLayer { translationX = -size.width * 0.04f; translationY = size.height * 0.015f; rotationZ = -3f })
     }
+    files.getOrNull(1)?.let {
+        StackSheet(it, text, sheet.graphicsLayer { translationX = size.width * 0.03f; translationY = -size.height * 0.01f; rotationZ = 2.5f })
+    }
+    StackSheet(front, text, sheet)
 }
 
 /** The folder picture: its files stacked in a pocket of the folder's colour. [hovered] marks it as the place a dragged file will land. */
@@ -186,16 +263,14 @@ internal fun FolderPicture(folder: Folder, files: List<RecentFile>, hovered: Boo
 @Composable
 internal fun FolderTile(folder: Folder, files: List<RecentFile>, hovered: Boolean, modifier: Modifier = Modifier) {
     Column(modifier) {
-        FolderPicture(folder, files, hovered, corner = 16.dp, text = 12.sp, Modifier.fillMaxWidth().aspectRatio(0.78f))
-        Row(Modifier.padding(start = 2.dp, top = 6.dp), verticalAlignment = Alignment.Top) {
-            Text(folder.name, Modifier.weight(1f), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+        FolderPicture(folder, files, hovered, corner = 16.dp, text = 12.sp, Modifier.fillMaxWidth().aspectRatio(TILE_PAGE_ASPECT))
+        TileTitle(folder.name, bold = true) {
             Text(
                 files.size.toString(),
                 Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 9.dp, vertical = 3.dp),
                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium,
             )
         }
-        Spacer(Modifier.height(19.dp))
     }
 }
 
@@ -206,10 +281,14 @@ private fun Modifier.striped(odd: Boolean): Modifier =
 
 /** A file in the list view: a small page icon, the whole name, tag dots, and how much was read. */
 @Composable
-internal fun FileRow(file: RecentFile, tags: List<Tag>, odd: Boolean, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().striped(odd).padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        MiniPage(file.kind, Modifier.size(30.dp, 38.dp))
-        Text(file.name, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyLarge)
+internal fun FileRow(file: RecentFile, tags: List<Tag>, odd: Boolean, modifier: Modifier = Modifier, hovered: Boolean = false) {
+    val row = modifier.fillMaxWidth().striped(odd)
+    Row(
+        (if (hovered) row.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else row).padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FileIcon(file, Modifier.size(30.dp, 38.dp))
+        Text(file.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
         TagDots(tags)
         if (file.starred) Icon(Icons.Default.Star, null, Modifier.padding(start = 6.dp).size(16.dp), tint = PdfCraftColors.Star)
         Text(
@@ -225,7 +304,7 @@ internal fun FileRow(file: RecentFile, tags: List<Tag>, odd: Boolean, modifier: 
 internal fun FolderRow(folder: Folder, files: List<RecentFile>, hovered: Boolean, odd: Boolean, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().striped(odd).padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         FolderPicture(folder, files, hovered, corner = 7.dp, text = 5.sp, Modifier.size(30.dp, 38.dp))
-        Text(folder.name, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+        Text(folder.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
         Text(
             stringResource(R.string.folder_count, files.size),
             Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 10.dp, vertical = 4.dp),
@@ -234,7 +313,9 @@ internal fun FolderRow(folder: Folder, files: List<RecentFile>, hovered: Boolean
     }
 }
 
+/** The file carried under the finger while dragging: its own first page, no type badge. */
 @Composable
-internal fun Dragged(kind: FileKind, modifier: Modifier = Modifier) {
-    MiniPage(kind, modifier.size(64.dp, 82.dp), text = 13.sp)
+internal fun Dragged(file: RecentFile, modifier: Modifier = Modifier) {
+    val (tint, _) = badgeColors(file.kind)
+    PageBox(tint, fold = 14.dp, corner = 8.dp, modifier.size(72.dp, 92.dp)) { firstPage(file.uri) }
 }

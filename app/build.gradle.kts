@@ -17,6 +17,8 @@ android {
         // -Pabi=arm64-v8a builds for one processor type, which is what a phone downloads from the store.
         val oneAbi = providers.gradleProperty("abi").orNull
         ndk { abiFilters += oneAbi?.let { listOf(it) } ?: listOf("arm64-v8a", "x86_64") }
+        // The app is translated into these; library strings in other languages would only add size.
+        resourceConfigurations += listOf("en", "ru", "uz")
     }
 
     buildTypes {
@@ -41,6 +43,10 @@ android {
         buildConfig = true
     }
     androidResources { generateLocaleConfig = false }
+    // The language can be chosen inside the app, so every translation must be on the phone: with
+    // language splits, Play installs only the phone's own language and Russian or Uzbek chosen
+    // in the app would show English.
+    bundle { language { enableSplit = false } }
     testOptions { unitTests.isReturnDefaultValues = true }
     lint { warningsAsErrors = false; abortOnError = true }
 }
