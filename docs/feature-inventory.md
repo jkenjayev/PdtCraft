@@ -33,7 +33,7 @@ not opened, so layout and exact behaviour still have to be checked before buildi
 | Continuous vertical pages, page pill "1 / 514", chip "1/514 · 0%" | screen | yes | |
 | Resume at last page, percent read | screen | yes | |
 | Pinch zoom, fit width / fit page | strings | partly | Double-tap 100% ↔ 250% and the "· 250%" pill checked on a device; pinch and side pan are built but could not be driven from the test tools. No "Fit width / Fit page" control was found anywhere in the original, so none was built |
-| Several files open at once ("Open files" panel, close, "Open another file") | screen | no | One file at a time |
+| Several files open at once ("Open files" panel, close, "Open another file") | screen | yes | Checked on a device with three document files: number chip, panel order, switch, close, Back closes one file at a time. Not checked with a PDF. Up to 8 files stay open; the original's own limit, if any, was not observed |
 | Floating toolbar Search / Pages / Edit / More; More grid of 14 tiles in the original order | screen | yes | Tiles of tools not rebuilt answer "Not rebuilt yet" |
 | **Search** in document: match count "1 of 2", previous / next, case toggle "Aa", highlight all | screen | yes | Checked: 848 hits in the 514-page sample |
 | **Pages** panel: thumbnail grid, jump to page | screen | yes | |
@@ -72,7 +72,7 @@ not opened, so layout and exact behaviour still have to be checked before buildi
 | Markdown: headings, lists, quote, code, table; linked pictures as "[image]" | strings | yes | Original screen not captured |
 | Percent-read chip, resume position | screen | yes | |
 | Text size (slider, Reset) | screen | yes | |
-| Search in document | screen | no | |
+| Search in document | screen | yes | Same count as the original on the sample ("l" → 12, table cells included) |
 | More ▸ Copy all | screen | yes | |
 | More ▸ Save as PDF | screen | partly | Built; not yet exercised on a device |
 | More ▸ Info (words) | screen (menu) | yes | |
@@ -88,7 +88,7 @@ not opened, so layout and exact behaviour still have to be checked before buildi
 | "This sheet is empty", "Showing the first N rows" | strings | yes | Limit 2 000 rows × 100 columns (original limit unknown) |
 | Pictures placed on a sheet | user requirement | yes | Shown under the grid; original placement not captured |
 | Text size | screen | partly | Follows the shared text-size setting; no button on this screen yet |
-| Tap a cell for its full content ("Cell A1") | strings | no | |
+| Tap a cell for its full content ("Cell A2", Copy) | screen | yes | An empty cell does nothing, Copy closes the sheet, as in the original |
 | More menu (Copy, Save as PDF, Info, Share…) | screen (button only) | partly | Info, Settings, Open file |
 
 ## Known differences to settle

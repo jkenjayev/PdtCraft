@@ -84,14 +84,59 @@ class MainViewModelTest {
         assertEquals(75, recents.files.value.single().percentRead)
     }
 
-    @Test fun `closing or replacing a pdf releases its engine session`() {
+    @Test fun `a second file opens next to the first and back closes one at a time`() {
         vm.open("pdf")
         vm.open("txt")
-        assertTrue(engine.sessions[0].closed)
-        vm.open("pdf")
+        assertEquals(listOf("txt", "pdf"), open.tabs.map { it.uri })
+        assertEquals(false, engine.sessions[0].closed)
         vm.closeReader()
-        assertTrue(engine.sessions[1].closed)
+        assertEquals("pdf", open.document.uri)
+        assertEquals(listOf("pdf"), open.tabs.map { it.uri })
+        vm.closeReader()
+        assertTrue(engine.sessions[0].closed)
         assertEquals(ReaderState.Closed, vm.uiState.value.reader)
+    }
+
+    @Test fun `switching shows a file again without loading it twice`() {
+        vm.open("pdf")
+        vm.open("txt")
+        vm.switchTo("pdf")
+        assertEquals(listOf("pdf", "txt"), open.tabs.map { it.uri })
+        vm.open("txt")
+        assertEquals(listOf("txt", "pdf"), open.tabs.map { it.uri })
+        assertEquals(1, engine.sessions.size)
+        vm.switchTo("nothing")
+        assertEquals("txt", open.document.uri)
+    }
+
+    @Test fun `closing a background file keeps the one on screen`() {
+        vm.open("pdf")
+        vm.open("txt")
+        vm.closeFile("pdf")
+        assertTrue(engine.sessions[0].closed)
+        assertEquals("txt", open.document.uri)
+        assertEquals(listOf("txt"), open.tabs.map { it.uri })
+        vm.closeFile("pdf")
+        assertEquals(listOf("txt"), open.tabs.map { it.uri })
+    }
+
+    @Test fun `a background pdf with unsaved changes is shown instead of closed`() {
+        vm.open("pdf")
+        engine.sessions[0].added += "NOTE"
+        vm.open("txt")
+        vm.closeFile("pdf")
+        assertEquals(false, engine.sessions[0].closed)
+        assertEquals("pdf", open.document.uri)
+    }
+
+    @Test fun `a file that fails next to an open one leaves that one on screen`() {
+        vm.open("txt")
+        vm.open("mp4")
+        assertEquals("txt", open.document.uri)
+        assertEquals(OpenFailure.Unsupported("clip.mp4"), vm.uiState.value.failure)
+        vm.open("locked")
+        assertEquals("txt", open.document.uri)
+        assertEquals("locked", vm.uiState.value.passwordFor)
     }
 
     @Test fun `a failure closes the reader and is shown until dismissed`() {

@@ -2,7 +2,14 @@ package uz.bellissimo.pdfcraft.ui.reader
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +57,7 @@ import uz.bellissimo.pdfcraft.data.DocumentContent
 import uz.bellissimo.pdfcraft.data.LoadedDocument
 import uz.bellissimo.pdfcraft.domain.FileKind
 import uz.bellissimo.pdfcraft.domain.FileSize
+import uz.bellissimo.pdfcraft.domain.OpenTab
 import uz.bellissimo.pdfcraft.domain.Settings
 import uz.bellissimo.pdfcraft.formats.columnLabel
 import uz.bellissimo.pdfcraft.ui.sheets.SettingsSheet
@@ -68,11 +76,18 @@ fun ReaderScreen(
     onToggleBookmark: (Int) -> Unit,
     signatures: uz.bellissimo.pdfcraft.data.SignatureStore,
     onMerge: () -> Unit,
+    tabs: List<OpenTab>,
+    onSwitch: (String) -> Unit,
+    onCloseFile: (String) -> Unit,
 ) {
     val colors = settings.pageColors(isSystemInDarkTheme())
     val dark = colors.isDark
     var showInfo by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showTabs by remember { mutableStateOf(false) }
+    // Counts the times the panel asked to close the file on screen; the PDF reader asks about unsaved changes first.
+    var closeRequests by remember { mutableStateOf(0) }
+    val tabsChip: @Composable () -> Unit = { if (tabs.size > 1) OpenFilesChip(tabs.size) { showTabs = true } }
 
     val view = LocalView.current
     DisposableEffect(settings.keepScreenOn) {
@@ -103,15 +118,29 @@ fun ReaderScreen(
             onShowSettings = { showSettings = true },
             signatures = signatures,
             onMerge = onMerge,
+            tabsChip = tabsChip,
+            closeRequests = closeRequests,
         )
         is DocumentContent.Reflow -> ReflowReader(
             document.name, content.document, startPosition, dark, settings.textScale, onBack, onPosition,
-            onTextScale = { scale -> onSettings { it.copy(textScale = scale) } }, common,
+            onTextScale = { scale -> onSettings { it.copy(textScale = scale) } }, common, tabsChip,
         )
-        is DocumentContent.Sheets -> SheetReader(document.name, content.workbook, dark, settings.textScale, onBack, onPosition, onTextScale = { scale -> onSettings { it.copy(textScale = scale) } }, common)
+        is DocumentContent.Sheets -> SheetReader(document.name, content.workbook, dark, settings.textScale, onBack, onPosition, onTextScale = { scale -> onSettings { it.copy(textScale = scale) } }, common, tabsChip)
     }
 
     if (showInfo) InfoSheet(document, onDismiss = { showInfo = false })
+    if (showTabs) {
+        OpenFilesSheet(
+            tabs, current = document.uri,
+            onSwitch = { showTabs = false; onSwitch(it) },
+            onClose = { uri ->
+                if (tabs.size <= 2) showTabs = false
+                if (uri == document.uri && document.content is DocumentContent.Pdf) closeRequests++ else onCloseFile(uri)
+            },
+            onOpenAnother = { showTabs = false; onOpenFile() },
+            onDismiss = { showTabs = false },
+        )
+    }
     if (showSettings) SettingsSheet(settings, onSettings, onLanguage = null, onAbout = {}, onDismiss = { showSettings = false })
 }
 
@@ -187,4 +216,45 @@ private fun InfoSheet(document: LoadedDocument, onDismiss: () -> Unit) {
 @Composable
 fun ReaderBackground(dark: Boolean, content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(if (dark) uz.bellissimo.pdfcraft.ui.theme.PdfCraftColors.NightPage else MaterialTheme.colorScheme.background)) { content() }
+}
+
+/** The square with the number of open files; the top bar shows it once a second file is open. */
+@Composable
+internal fun OpenFilesChip(count: Int, onClick: () -> Unit) {
+    val label = stringResource(R.string.open_files_count, count)
+    Box(
+        Modifier.padding(horizontal = 2.dp).size(36.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+            .clickable(onClickLabel = label, onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Text("$count", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium) }
+}
+
+/** "Open files": the file on screen first, a cross to close each, and "Open another file". */
+@Composable
+private fun OpenFilesSheet(
+    tabs: List<OpenTab>, current: String, onSwitch: (String) -> Unit, onClose: (String) -> Unit, onOpenAnother: () -> Unit, onDismiss: () -> Unit,
+) {
+    ToolSheet(onDismiss, stringResource(R.string.open_files)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            tabs.forEach { tab ->
+                val viewing = tab.uri == current
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                        .background(if (viewing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                        .clickable { onSwitch(tab.uri) }.heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tab.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = if (viewing) FontWeight.SemiBold else FontWeight.Normal)
+                        if (viewing) Text(stringResource(R.string.tab_current), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                    }
+                    IconButton(onClick = { onClose(tab.uri) }) { Icon(Icons.Default.Close, stringResource(R.string.close_file), tint = MaterialTheme.colorScheme.primary) }
+                }
+            }
+            TextButton(onClick = onOpenAnother, Modifier.padding(top = 4.dp)) {
+                Icon(Icons.Default.Add, null)
+                Text(stringResource(R.string.tab_add), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
 }

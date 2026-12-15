@@ -124,6 +124,7 @@ fun ReflowReader(
     onPosition: (Int) -> Unit,
     onTextScale: (Float) -> Unit,
     commonActions: List<ToolAction>,
+    tabsChip: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val count = document.blocks.size
@@ -170,6 +171,7 @@ fun ReflowReader(
                 )
             } else {
                 ReaderTopBar(name, stringResource(R.string.percent_read, ReadingProgress.percent(current, count)), onBack, listOf(copyAll) + commonActions) {
+                    tabsChip()
                     IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, stringResource(R.string.search)) }
                     TextSizeButton { sizing = true }
                 }
@@ -177,7 +179,7 @@ fun ReflowReader(
             if (document.blocks.isEmpty()) {
                 Text(stringResource(R.string.reader_empty), Modifier.padding(24.dp), color = ink)
             }
-            LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp), modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+            LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
                 itemsIndexed(document.blocks) { index, block -> BlockView(block, textScale, ink, marksByBlock[index]) }
             }
         }
@@ -210,17 +212,18 @@ internal fun TextSizeSheet(textScale: Float, onTextScale: (Float) -> Unit, onDis
 
 @Composable
 private fun BlockView(block: Block, scale: Float, ink: Color, marks: BlockMarks?) {
-    val body = (17 * scale).sp
-    val gap = Modifier.padding(vertical = 6.dp)
+    // Sizes measured on the original: 16sp text on 24sp lines, 28sp and 23sp headings.
+    val body = (16 * scale).sp
+    val gap = Modifier.padding(vertical = 4.dp)
     when (block) {
         is Block.Heading -> {
-            val size = when (block.level) { 1 -> 30; 2 -> 25; 3 -> 21; else -> 19 }
-            Text(block.spans.styled(marks), gap.padding(top = 10.dp), color = ink, fontSize = (size * scale).sp, lineHeight = (size * scale * 1.25f).sp, fontWeight = FontWeight.Bold)
+            val size = when (block.level) { 1 -> 28; 2 -> 23; 3 -> 20; else -> 18 }
+            Text(block.spans.styled(marks), gap.padding(top = 16.dp, bottom = 2.dp), color = ink, fontSize = (size * scale).sp, lineHeight = (size * scale * 1.25f).sp, fontWeight = FontWeight.Bold)
         }
-        is Block.Paragraph -> Text(block.spans.styled(marks), gap, color = ink, fontSize = body, lineHeight = body * 1.45f)
+        is Block.Paragraph -> Text(block.spans.styled(marks), gap, color = ink, fontSize = body, lineHeight = body * 1.5f, letterSpacing = 0.5.sp)
         is Block.ListItem -> Row(gap) {
             Text(block.marker, Modifier.width((28 * scale).dp), color = ink, fontSize = body)
-            Text(block.spans.styled(marks), color = ink, fontSize = body, lineHeight = body * 1.45f)
+            Text(block.spans.styled(marks), color = ink, fontSize = body, lineHeight = body * 1.5f, letterSpacing = 0.5.sp)
         }
         is Block.Quote -> Text(
             block.spans.styled(marks),

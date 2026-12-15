@@ -13,6 +13,9 @@
 - Settings (language, keep screen on, dark pages), language chooser (English, Russian, Uzbek),
   About with open-source licenses, document info.
 - Opening files handed over by other apps (`VIEW` intents).
+- Several files open at once: a number chip in the top bar, the "Open files" panel (switch, close,
+  "Open another file"); Back closes the file on screen and shows the one viewed before it.
+- Spreadsheets: tapping a cell shows its whole content ("Cell A2") with Copy.
 
 - PDF reader tools: floating toolbar and More grid as in the original, search, page thumbnails,
   contents, bookmarks, reading colours with dim and warm tint, go to page, save copy, share.
@@ -36,6 +39,11 @@
 - Text size sheet for documents.
 
 ### Changed
+- Word, text and Markdown view: text sizes and spacing measured on the original (16sp text, 28sp and
+  23sp headings). Home screen title and tagline sizes likewise.
+- The app logo and the largest launcher picture are stored as lossless WebP (same pixels, 105 KB
+  smaller) to stay inside the 11 MB limit.
+- Opening a file no longer closes the one that was open.
 - Reading percent counts the page being looked at (page 1 of 1 is 100%), as in the original.
 - Edit opens the Tools sheet at once; the edit bar shows unsaved changes and a Save icon.
 - New comments carry the author "PdfCraft".

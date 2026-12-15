@@ -34,6 +34,7 @@
     <string name="comments_empty">Hozircha hech narsa yoʻq. Eslatma qoʻshish uchun «Tahrirlash»ni bosing yoki ajratish uchun matnni bosib turing.</string>
     <string name="contents_empty">Bu PDFda mundarija yoʻq. Oʻz xatchoʻplaringizni qoʻshishingiz mumkin.</string>
     <string name="contents_loading">Mundarija oʻqilmoqda…</string>
+    <string name="close_file">Faylni yopish</string>
     <string name="copied">Nusxa olindi</string>
     <string name="copy">Nusxa olish</string>
     <string name="create_btn">Yaratish</string>

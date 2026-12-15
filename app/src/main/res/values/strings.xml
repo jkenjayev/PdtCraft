@@ -34,6 +34,7 @@
     <string name="comments_empty">Nothing here yet. Use Edit to add a note, or long-press text to highlight it.</string>
     <string name="contents_empty">This PDF has no table of contents. You can still add your own bookmarks.</string>
     <string name="contents_loading">Reading the contents…</string>
+    <string name="close_file">Close file</string>
     <string name="copied">Copied</string>
     <string name="copy">Copy</string>
     <string name="create_btn">Create</string>

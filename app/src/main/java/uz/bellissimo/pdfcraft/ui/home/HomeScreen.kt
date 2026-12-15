@@ -151,26 +151,27 @@ fun HomeScreen(
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { sheet = HomeSheet.SETTINGS }) {
-                        Icon(Icons.Default.Settings, stringResource(R.string.settings_title), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Settings, stringResource(R.string.settings_title), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                     TextButton(onClick = { sheet = HomeSheet.LANGUAGE }) {
-                        Icon(Icons.Default.Language, stringResource(R.string.language_title), Modifier.size(22.dp))
+                        Icon(Icons.Default.Language, stringResource(R.string.language_title), Modifier.size(20.dp))
                         Text(languageCode(settings.language), Modifier.padding(start = 6.dp), fontWeight = FontWeight.Bold)
                     }
                     IconButton(onClick = { goals.refresh(); sheet = HomeSheet.GOALS }) {
-                        Icon(Icons.Default.Flag, stringResource(R.string.goals_open), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Flag, stringResource(R.string.goals_open), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
                 Image(painterResource(R.drawable.app_logo), stringResource(R.string.app_name), Modifier.size(96.dp).clip(RoundedCornerShape(22.dp)))
                 Spacer(Modifier.height(12.dp))
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
                 Text(
                     stringResource(R.string.home_tagline),
-                    Modifier.padding(horizontal = 48.dp),
+                    Modifier.padding(horizontal = 54.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = onOpenFile, Modifier.weight(1f)) { Text(stringResource(R.string.open_file_btn)) }
                     OutlinedButton(onClick = onCreatePdf, Modifier.weight(1f)) { Text(stringResource(R.string.merge_pdfs)) }

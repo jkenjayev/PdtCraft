@@ -68,6 +68,15 @@ fun AppRoot(viewModel: MainViewModel, signatures: uz.bellissimo.pdfcraft.data.Si
     when (val reader = ui.reader) {
         is ReaderState.Open -> {
             BackHandler(onBack = viewModel::closeReader)
+            // A file that failed to open next to others has no home screen to say so on.
+            val failed = ui.failure?.takeIf { ui.passwordFor == null }?.let { uz.bellissimo.pdfcraft.ui.sheets.openFailureText(it) }
+            androidx.compose.runtime.LaunchedEffect(failed) {
+                if (failed != null) {
+                    android.widget.Toast.makeText(context, failed, android.widget.Toast.LENGTH_LONG).show()
+                    viewModel.dismissFailure()
+                }
+            }
+            androidx.compose.runtime.key(reader.document.uri) {
             ReaderScreen(
                 document = reader.document,
                 startPosition = reader.startPosition,
@@ -80,7 +89,11 @@ fun AppRoot(viewModel: MainViewModel, signatures: uz.bellissimo.pdfcraft.data.Si
                 onToggleBookmark = { page -> viewModel.toggleBookmark(reader.document.uri, page) },
                 signatures = signatures,
                 onMerge = { creating = listOf(MergeItem(reader.document.uri, reader.document.name)) },
+                tabs = reader.tabs,
+                onSwitch = viewModel::switchTo,
+                onCloseFile = viewModel::closeFile,
             )
+            }
         }
         is ReaderState.Opening -> {
             BackHandler(onBack = viewModel::closeReader)

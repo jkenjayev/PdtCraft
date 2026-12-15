@@ -3,6 +3,10 @@ package uz.bellissimo.pdfcraft.ui.reader
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uz.bellissimo.pdfcraft.R
 import uz.bellissimo.pdfcraft.domain.ReadingProgress
+import uz.bellissimo.pdfcraft.formats.CellRef
 import uz.bellissimo.pdfcraft.formats.Sheet
 import uz.bellissimo.pdfcraft.formats.Workbook
 import uz.bellissimo.pdfcraft.formats.XlsxParser
@@ -70,6 +75,7 @@ fun SheetReader(
     onPosition: (Int) -> Unit,
     onTextScale: (Float) -> Unit,
     commonActions: List<ToolAction>,
+    tabsChip: @Composable () -> Unit = {},
 ) {
     var sizing by remember { mutableStateOf(false) }
     if (sizing) TextSizeSheet(textScale, onTextScale, onDismiss = { sizing = false })
@@ -77,17 +83,19 @@ fun SheetReader(
     val sheet = workbook.sheets.getOrNull(selected) ?: return
     val ink = if (dark) PdfCraftColors.NightInk else PdfCraftColors.Ink
     var firstRow by remember { mutableIntStateOf(0) }
+    var cell by remember { mutableStateOf<CellRef?>(null) }
+    cell?.let { shown -> CellSheet(shown, onDismiss = { cell = null }) }
 
     ReaderBackground(dark) {
         Column(Modifier.fillMaxSize()) {
-            ReaderTopBar(name, stringResource(R.string.percent_read, ReadingProgress.percent(firstRow, sheet.rows.size)), onBack, commonActions) { TextSizeButton { sizing = true } }
+            ReaderTopBar(name, stringResource(R.string.percent_read, ReadingProgress.percent(firstRow, sheet.rows.size)), onBack, commonActions) { tabsChip(); TextSizeButton { sizing = true } }
             if (workbook.sheets.size > 1) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     workbook.sheets.forEachIndexed { index, s -> SheetChip(s.name, index == selected, ink) { selected = index } }
                 }
             }
             key(selected) {
-                SheetGrid(sheet, textScale, ink, onFirstRow = { row ->
+                SheetGrid(sheet, textScale, ink, onCell = { cell = it }, onFirstRow = { row ->
                     firstRow = row
                     if (selected == 0) onPosition(row)
                 })
@@ -113,7 +121,7 @@ private const val WIDTH_SAMPLE_ROWS = 200
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun SheetGrid(sheet: Sheet, scale: Float, ink: Color, onFirstRow: (Int) -> Unit) {
+private fun SheetGrid(sheet: Sheet, scale: Float, ink: Color, onCell: (CellRef) -> Unit, onFirstRow: (Int) -> Unit) {
     val listState = rememberLazyListState()
     val columns = sheet.columnCount
     val dark = ink == PdfCraftColors.NightInk
@@ -164,7 +172,10 @@ private fun SheetGrid(sheet: Sheet, scale: Float, ink: Color, onFirstRow: (Int) 
                             Text("${index + 1}", color = ink.copy(alpha = 0.6f), fontSize = small)
                         }
                         for (c in 0 until columns) {
-                            Box(Modifier.width(widths[c]).fillMaxHeight().border(0.5.dp, line).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
+                            val ref = CellRef.of(index, c, row.getOrElse(c) { "" })
+                            // Only a cell with something in it opens; an empty one does nothing, as in the original.
+                            val tap = if (ref != null) Modifier.clickable { onCell(ref) } else Modifier
+                            Box(Modifier.width(widths[c]).fillMaxHeight().border(0.5.dp, line).then(tap).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
                                 Text(row.getOrElse(c) { "" }, color = ink, fontSize = size, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -178,5 +189,28 @@ private fun SheetGrid(sheet: Sheet, scale: Float, ink: Color, onFirstRow: (Int) 
                 }
             }
         }
+    }
+}
+
+/** "Cell A2": everything a cell holds, which the grid may have cut short, and a button to copy it. */
+@Composable
+private fun CellSheet(cell: CellRef, onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    ToolSheet(onDismiss, stringResource(R.string.cell_title, cell.label)) {
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Text(
+                cell.text,
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                    .heightIn(max = 320.dp).verticalScroll(rememberScrollState()).padding(16.dp),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+        androidx.compose.material3.OutlinedButton(
+            onClick = {
+                context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText(cell.label, cell.text))
+                onDismiss()
+            },
+            Modifier.fillMaxWidth().padding(top = 16.dp).height(40.dp),
+        ) { Text(stringResource(R.string.copy), fontWeight = FontWeight.Bold) }
     }
 }

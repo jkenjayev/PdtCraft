@@ -245,6 +245,8 @@ fun PdfReader(
     onShowSettings: () -> Unit,
     signatures: SignatureStore,
     onMerge: () -> Unit,
+    tabsChip: @Composable () -> Unit = {},
+    closeRequests: Int = 0,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -601,6 +603,8 @@ fun PdfReader(
     fun requestClose() {
         if (dirty) unsavedPrompt = true else onBack()
     }
+    // The "Open files" panel asked to close this file.
+    LaunchedEffect(closeRequests) { if (closeRequests > 0) requestClose() }
 
     fun copyPageText() {
         scope.launch {
@@ -683,7 +687,7 @@ fun PdfReader(
             } else if (immersive) {
                 Spacer(Modifier.statusBarsPadding())
             } else {
-                PdfTopBar(document.name, progress, ::requestClose, dirty, onSave = { saveInPlace {} })
+                PdfTopBar(document.name, progress, ::requestClose, dirty, onSave = { saveInPlace {} }, tabsChip)
             }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 viewport = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
@@ -889,7 +893,7 @@ fun PdfReader(
 
 /** The rounded card at the top of the PDF reader: back, file name, "page/pages · percent". */
 @Composable
-private fun PdfTopBar(title: String, progress: String, onBack: () -> Unit, dirty: Boolean, onSave: () -> Unit) {
+private fun PdfTopBar(title: String, progress: String, onBack: () -> Unit, dirty: Boolean, onSave: () -> Unit, tabsChip: @Composable () -> Unit) {
     Surface(shadowElevation = 4.dp, shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
@@ -899,6 +903,7 @@ private fun PdfTopBar(title: String, progress: String, onBack: () -> Unit, dirty
                 Modifier.padding(start = 12.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 10.dp, vertical = 4.dp),
                 color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
             )
+            tabsChip()
             if (dirty) {
                 FilledTonalButton(onClick = onSave, Modifier.padding(start = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
                     Icon(Icons.Default.Save, null, Modifier.size(18.dp))

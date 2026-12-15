@@ -26,3 +26,12 @@ within 11 MB.
 
 - A form change is one engine call and one undo step, like every other edit.
 - Any new engine feature needs a size measurement in its change note.
+
+## Addendum, 2026-12-15 — open files and the size limit
+
+- Open documents are held in memory by the view model (`OpenFiles`, most recently viewed first),
+  not re-read on every switch: switching must keep a PDF's unsaved edits, which live in its engine
+  session. The cost is memory, bounded by `OpenFiles.MAX = 8`.
+- The 11 MB limit was reached by code alone (11.01 MB). Rather than raise the limit, the two
+  largest pictures were re-encoded as lossless WebP (minSdk 26 supports it). This bought 0.10 MB;
+  the remaining PNG launcher icons can give roughly another 0.05 MB the same way when needed.

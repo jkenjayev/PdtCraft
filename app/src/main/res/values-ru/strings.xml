@@ -34,6 +34,7 @@
     <string name="comments_empty">Пока ничего нет. Нажмите «Изменить», чтобы добавить заметку, или удерживайте текст, чтобы выделить его.</string>
     <string name="contents_empty">В этом PDF нет оглавления. Можно добавить свои закладки.</string>
     <string name="contents_loading">Чтение оглавления…</string>
+    <string name="close_file">Закрыть файл</string>
     <string name="copied">Скопировано</string>
     <string name="copy">Копировать</string>
     <string name="create_btn">Создать</string>

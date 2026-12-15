@@ -59,6 +59,15 @@ class Sheet(val name: String, val rows: List<List<String>>, val truncated: Boole
     val columnCount: Int get() = rows.maxOfOrNull { it.size } ?: 0
 }
 
+/** A cell the reader tapped: its spreadsheet name ("A2") and its whole text. */
+data class CellRef(val label: String, val text: String) {
+    companion object {
+        /** The cell at 0-based [row] and [column], or null when there is nothing in it to show. */
+        fun of(row: Int, column: Int, text: String): CellRef? =
+            if (row < 0 || column < 0 || text.isBlank()) null else CellRef("${columnLabel(column)}${row + 1}", text)
+    }
+}
+
 /** Excel workbooks and CSV files. */
 class Workbook(val sheets: List<Sheet>)
 
