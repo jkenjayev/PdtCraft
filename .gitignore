@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+# Signing material never belongs in the repository.
+*.jks
+*.keystore
+keystore.properties
+# Built by rust/build-android.sh
+app/src/main/jniLibs/
