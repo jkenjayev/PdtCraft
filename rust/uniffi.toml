@@ -1,0 +1,4 @@
+[bindings.kotlin]
+# Generate the Android flavour: cleanup through android.system.SystemCleaner where it exists.
+android = true
+android_cleaner = true
